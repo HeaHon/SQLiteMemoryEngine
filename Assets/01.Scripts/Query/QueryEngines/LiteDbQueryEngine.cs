@@ -51,21 +51,51 @@ public class LiteDbQueryEngine : IQueryEngine, IQueryBenchmarkSession
         }
     }
 
-    public int ExecuteNoAlloc(QuerySpec query)
+    public QueryResult ExecuteForMeasurement(QuerySpec query)
     {
-        if (_persistentDb == null || _preparedCollection == null) return -1;
-
-        if (query.Operation == QueryOperation.RelationTraversal)
+        var result = new QueryResult();
+        if (_persistentDb == null || _preparedCollection == null)
         {
-            if (query.Table.StartsWith("Doc_", StringComparison.OrdinalIgnoreCase) ||
-                query.Table.StartsWith("Sparse_", StringComparison.OrdinalIgnoreCase))
-            {
-                return CountBsonDocuments(_preparedCollection, _preparedFilter);
-            }
-            return CountRelationNoAlloc(_persistentDb, query);
+            result.IsSuccess = false;
+            result.ErrorMessage = "LiteDB 측정용 컬렉션이 준비되지 않았습니다.";
+            return result;
         }
 
-        return CountBsonDocuments(_preparedCollection, _preparedFilter);
+        try
+        {
+            if (query.Operation == QueryOperation.RelationTraversal)
+            {
+                if (query.Table.StartsWith("Doc_", StringComparison.OrdinalIgnoreCase) ||
+                    query.Table.StartsWith("Sparse_", StringComparison.OrdinalIgnoreCase))
+                {
+                    ExecuteDocOrSparseRelation(_preparedCollection, _preparedFilter, query, result);
+                }
+                else
+                {
+                    ExecuteRelation(_persistentDb, query, result);
+                }
+            }
+            else
+            {
+                IEnumerable<BsonDocument> documents = _preparedFilter == null
+                    ? _preparedCollection.FindAll()
+                    : _preparedCollection.Find(_preparedFilter);
+
+                foreach (BsonDocument document in documents)
+                {
+                    result.AddProjectedRow(query, DocToDict(document));
+                }
+            }
+
+            result.Complete(query);
+        }
+        catch (Exception ex)
+        {
+            result.IsSuccess = false;
+            result.ErrorMessage = ex.Message;
+        }
+
+        return result;
     }
 
     private void EnsureOpen()
@@ -80,81 +110,6 @@ public class LiteDbQueryEngine : IQueryEngine, IQueryBenchmarkSession
     {
         _persistentDb?.Dispose();
         _persistentDb = null;
-    }
-
-    private static int CountBsonDocuments(ILiteCollection<BsonDocument> collection, BsonExpression filter)
-    {
-        int count = 0;
-        IEnumerable<BsonDocument> docs = filter == null ? collection.FindAll() : collection.Find(filter);
-        foreach (BsonDocument doc in docs)
-        {
-            _ = doc.Count;
-            count++;
-        }
-        return count;
-    }
-
-    private static int CountRelationNoAlloc(LiteDatabase db, QuerySpec query)
-    {
-        if (query.Joins.Exists(j => j.Table.IndexOf("Tag", StringComparison.OrdinalIgnoreCase) >= 0))
-        {
-            if (!query.TryGetEquality("tag_name", out object tagVal)) return 0;
-            var tagCol = db.GetCollection<BsonDocument>("tags");
-            int tagHits = 0;
-            foreach (var _ in tagCol.Find(Query.EQ("tag_name", ToBsonValue(tagVal)))) tagHits++;
-            return tagHits;
-        }
-        if (!query.TryGetEquality(query.RelationAnchorField, out object anchorValue)) return 0;
-
-        int count = 0;
-        if (query.ComplexityLevel == 2)
-        {
-            var invCol = db.GetCollection<BsonDocument>("inventories");
-            var itemCol = db.GetCollection<BsonDocument>("items");
-            BsonValue anchorBson = ToBsonValue(anchorValue);
-
-            foreach (BsonDocument inv in invCol.Find(Query.EQ("character_id", anchorBson)))
-            {
-                foreach (BsonDocument item in itemCol.Find(Query.EQ("item_id", inv["item_id"])))
-                {
-                    _ = item["name"];
-                    count++;
-                }
-            }
-            return count;
-        }
-
-        if (query.ComplexityLevel == 3)
-        {
-            var charCol = db.GetCollection<BsonDocument>("characters");
-            var invCol = db.GetCollection<BsonDocument>("inventories");
-            var itemCol = db.GetCollection<BsonDocument>("items");
-            var linkCol = db.GetCollection<BsonDocument>("links");
-            var effCol = db.GetCollection<BsonDocument>("effects");
-            BsonValue anchorBson = ToBsonValue(anchorValue);
-
-            foreach (BsonDocument ch in charCol.Find(Query.EQ(query.RelationAnchorField, anchorBson)))
-            {
-                foreach (BsonDocument inv in invCol.Find(Query.EQ("character_id", ch["character_id"])))
-                {
-                    foreach (BsonDocument item in itemCol.Find(Query.EQ("item_id", inv["item_id"])))
-                    {
-                        bool hasLink = false;
-                        foreach (BsonDocument link in linkCol.Find(Query.EQ("item_id", item["item_id"])))
-                        {
-                            hasLink = true;
-                            foreach (BsonDocument eff in effCol.Find(Query.EQ("effect_id", link["effect_id"])))
-                            {
-                                _ = eff["effect_type"];
-                                count++;
-                            }
-                        }
-                        if (!hasLink) count++;
-                    }
-                }
-            }
-        }
-        return count;
     }
 
     private static QueryResult ExecuteInternal(LiteDatabase db, QuerySpec query)
@@ -209,6 +164,15 @@ public class LiteDbQueryEngine : IQueryEngine, IQueryBenchmarkSession
         string colName = QuerySpec.GetCollectionName(query.Table);
         var rootFilter = BuildRootOnlyFilter(query);
         ILiteCollection<BsonDocument> col = db.GetCollection<BsonDocument>(colName);
+        ExecuteDocOrSparseRelation(col, rootFilter, query, result);
+    }
+
+    private static void ExecuteDocOrSparseRelation(
+        ILiteCollection<BsonDocument> col,
+        BsonExpression rootFilter,
+        QuerySpec query,
+        QueryResult result)
+    {
         IEnumerable<BsonDocument> docs = rootFilter == null ? col.FindAll() : col.Find(rootFilter);
 
         foreach (BsonDocument doc in docs)

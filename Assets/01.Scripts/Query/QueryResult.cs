@@ -41,10 +41,15 @@ public class QueryResult
 
     public bool IsEquivalentTo(QueryResult other)
     {
-        return IsEquivalentTo(other, out _);
+        return IsEquivalentTo(other, null, out _);
     }
 
     public bool IsEquivalentTo(QueryResult other, out string diffReason)
+    {
+        return IsEquivalentTo(other, null, out diffReason);
+    }
+
+    public bool IsEquivalentTo(QueryResult other, QuerySpec query, out string diffReason)
     {
         diffReason = null;
         if (other == null || !IsSuccess || !other.IsSuccess)
@@ -79,8 +84,14 @@ public class QueryResult
         }
 
         var sharedColumns = myKeys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList();
-        var leftRows = Rows.Select(r => CanonicalRow(r, sharedColumns)).OrderBy(v => v, StringComparer.Ordinal).ToList();
-        var rightRows = other.Rows.Select(r => CanonicalRow(r, sharedColumns)).OrderBy(v => v, StringComparer.Ordinal).ToList();
+        bool preserveOrder = query != null && !string.IsNullOrEmpty(query.OrderByExpression);
+        var leftRows = Rows.Select(r => CanonicalRow(r, sharedColumns)).ToList();
+        var rightRows = other.Rows.Select(r => CanonicalRow(r, sharedColumns)).ToList();
+        if (!preserveOrder)
+        {
+            leftRows.Sort(StringComparer.Ordinal);
+            rightRows.Sort(StringComparer.Ordinal);
+        }
 
         for (int i = 0; i < leftRows.Count; i++)
         {

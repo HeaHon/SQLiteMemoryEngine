@@ -37,10 +37,45 @@ public class SqliteNativeQueryEngine : IQueryEngine, IQueryBenchmarkSession
         preparedStmt = persistentDb.PrepareStatement(preparedCompilation.Sql);
     }
 
-    public int ExecuteNoAlloc(QuerySpec query)
+    public QueryResult ExecuteForMeasurement(QuerySpec query)
     {
-        if (persistentDb == null || preparedStmt == IntPtr.Zero || preparedCompilation == null) return -1;
-        return persistentDb.ExecutePreparedCountNoAlloc(preparedStmt, preparedCompilation.Parameters);
+        var result = new QueryResult();
+        if (persistentDb == null || preparedStmt == IntPtr.Zero || preparedCompilation == null)
+        {
+            result.IsSuccess = false;
+            result.ErrorMessage = "SQLite Native C 측정용 Prepared Statement가 준비되지 않았습니다.";
+            return result;
+        }
+
+        try
+        {
+            bool success = persistentDb.ExecutePrepared(preparedStmt, preparedCompilation.Parameters, stmt =>
+            {
+                int count = SqliteNativeConnection.GetColumnCount(stmt);
+                var row = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < count; i++)
+                {
+                    row[SqliteNativeConnection.GetColumnName(stmt, i)] = SqliteNativeConnection.GetValue(stmt, i);
+                }
+                result.AddProjectedRow(query, row);
+            });
+
+            if (!success)
+            {
+                result.IsSuccess = false;
+                result.ErrorMessage = persistentDb.LastError ?? "SQLite Native C 측정 쿼리 실행에 실패했습니다.";
+                return result;
+            }
+
+            result.Complete(query);
+        }
+        catch (Exception ex)
+        {
+            result.IsSuccess = false;
+            result.ErrorMessage = ex.Message;
+        }
+
+        return result;
     }
 
     private void EnsureOpen()

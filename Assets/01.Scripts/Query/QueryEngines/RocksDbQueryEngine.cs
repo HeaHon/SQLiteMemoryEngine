@@ -128,35 +128,6 @@ public class RocksDbQueryEngine : IQueryEngine, IQueryBenchmarkSession
     private readonly string dbFolder;
 
     private RocksDb _persistentDb;
-    private byte[] _preparedPrimaryKeyBytes;
-    private byte[] _preparedTablePrefixBytes;
-    private string _preparedTablePrefix;
-    private bool _preparedIsSecondaryPrefix;
-
-    private static readonly byte[] ByMarkerBytes = Encoding.UTF8.GetBytes("_by_");
-
-    private static bool StartsWithBytes(byte[] source, byte[] prefix)
-    {
-        if (source == null || prefix == null || source.Length < prefix.Length) return false;
-        for (int i = 0; i < prefix.Length; i++)
-            if (source[i] != prefix[i]) return false;
-        return true;
-    }
-
-    private static bool ContainsBytes(byte[] source, byte[] pattern)
-    {
-        if (source == null || pattern == null || source.Length < pattern.Length) return false;
-        for (int i = 0; i <= source.Length - pattern.Length; i++)
-        {
-            bool match = true;
-            for (int j = 0; j < pattern.Length; j++)
-            {
-                if (source[i + j] != pattern[j]) { match = false; break; }
-            }
-            if (match) return true;
-        }
-        return false;
-    }
 
     public RocksDbQueryEngine(string dbFolder)
     {
@@ -186,51 +157,34 @@ public class RocksDbQueryEngine : IQueryEngine, IQueryBenchmarkSession
     public void Prepare(QuerySpec query)
     {
         EnsureOpen();
-        _preparedPrimaryKeyBytes = null;
-        _preparedIsSecondaryPrefix = false;
-
-        // Case F: 보조 프리픽스 인덱스 활용 (inv_by_char_, char_by_user_, sparse_ev_by_user_)
-        if (TryGetSecondaryPrefix(query, out string secPrefix))
-        {
-            _preparedTablePrefix = secPrefix;
-            _preparedTablePrefixBytes = Encoding.UTF8.GetBytes(secPrefix);
-            _preparedIsSecondaryPrefix = true;
-            return;
-        }
-
-        _preparedTablePrefix = GetKeyPrefix(query.Table);
-        _preparedTablePrefixBytes = Encoding.UTF8.GetBytes(_preparedTablePrefix);
-
-        if ((query.Operation == QueryOperation.PrimaryKeyLookup || query.Operation == QueryOperation.PartialFieldAccess)
-            && query.TryGetEquality(query.PrimaryKeyField, out object id))
-        {
-            _preparedPrimaryKeyBytes = Encoding.UTF8.GetBytes(_preparedTablePrefix + Convert.ToString(id));
-        }
     }
 
-    public int ExecuteNoAlloc(QuerySpec query)
+    public QueryResult ExecuteForMeasurement(QuerySpec query)
     {
-        if (_persistentDb == null) return -1;
-
-        if (_preparedPrimaryKeyBytes != null)
+        var result = new QueryResult();
+        if (_persistentDb == null)
         {
-            byte[] val = _persistentDb.Get(_preparedPrimaryKeyBytes);
-            return val != null ? 1 : 0;
+            result.IsSuccess = false;
+            result.ErrorMessage = "RocksDB 측정용 연결이 준비되지 않았습니다.";
+            return result;
         }
 
-        int count = 0;
-        using (var iterator = _persistentDb.NewIterator())
+        // 측정 경로도 검증 경로와 동일한 관계 탐색/필터/Projection 의미를 실행한다.
+        // 키 프리픽스 전체 개수만 세는 축약 경로는 서로 다른 엔진의 작업량을
+        // 바꾸므로 공정 비교용 측정에서 사용하지 않는다.
+        return ExecuteInternal(_persistentDb, query);
+    }
+
+    private void EnsureOpen()
+    {
+        if (_persistentDb == null)
         {
-            for (iterator.Seek(_preparedTablePrefixBytes); iterator.Valid(); iterator.Next())
-            {
-                byte[] keyBytes = iterator.Key();
-                if (!StartsWithBytes(keyBytes, _preparedTablePrefixBytes)) break;
-                if (!_preparedIsSecondaryPrefix && ContainsBytes(keyBytes, ByMarkerBytes)) continue;
-                _ = iterator.Value().Length;
-                count++;
-            }
+            if (string.IsNullOrEmpty(dbFolder) || !Directory.Exists(dbFolder))
+                throw new DirectoryNotFoundException($"RocksDB 디렉토리를 찾을 수 없습니다: {dbFolder}");
+
+            var options = new DbOptions().SetCreateIfMissing(false);
+            _persistentDb = RocksDb.Open(options, Path.GetFullPath(dbFolder));
         }
-        return count;
     }
 
     private static bool TryGetSecondaryPrefix(QuerySpec query, out string prefix)
@@ -255,18 +209,6 @@ public class RocksDbQueryEngine : IQueryEngine, IQueryBenchmarkSession
         }
         prefix = null;
         return false;
-    }
-
-    private void EnsureOpen()
-    {
-        if (_persistentDb == null)
-        {
-            if (string.IsNullOrEmpty(dbFolder) || !Directory.Exists(dbFolder))
-                throw new DirectoryNotFoundException($"RocksDB 디렉토리를 찾을 수 없습니다: {dbFolder}");
-
-            var options = new DbOptions().SetCreateIfMissing(false);
-            _persistentDb = RocksDb.Open(options, Path.GetFullPath(dbFolder));
-        }
     }
 
     public void Dispose()

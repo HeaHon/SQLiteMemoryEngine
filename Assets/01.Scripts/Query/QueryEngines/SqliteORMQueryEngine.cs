@@ -10,14 +10,10 @@ public class SqliteORMQueryEngine : IQueryEngine, IQueryBenchmarkSession
 
     private SQLiteConnection _persistentDb;
     private SqlCompilation _preparedSql;
-    private Func<SQLiteConnection, SqlCompilation, int> _noAllocRunner;
 
-    // 테이블명 -> 검증용 실행기 / 측정용 실행기 레지스트리
+    // 테이블명 -> DTO 검증 실행기 레지스트리
     private static readonly Dictionary<string, Action<SQLiteConnection, SqlCompilation, QuerySpec, QueryResult>> VerificationRunners
         = new Dictionary<string, Action<SQLiteConnection, SqlCompilation, QuerySpec, QueryResult>>(StringComparer.OrdinalIgnoreCase);
-
-    private static readonly Dictionary<string, Func<SQLiteConnection, SqlCompilation, int>> NoAllocRunners
-        = new Dictionary<string, Func<SQLiteConnection, SqlCompilation, int>>(StringComparer.OrdinalIgnoreCase);
 
     static SqliteORMQueryEngine()
     {
@@ -49,7 +45,6 @@ public class SqliteORMQueryEngine : IQueryEngine, IQueryBenchmarkSession
     public static void RegisterTable<TRow>(string tableName) where TRow : new()
     {
         VerificationRunners[tableName] = ExecuteTyped<TRow>;
-        NoAllocRunners[tableName] = CountTyped<TRow>;
     }
 
     public SqliteORMQueryEngine(string dbPath)
@@ -75,13 +70,20 @@ public class SqliteORMQueryEngine : IQueryEngine, IQueryBenchmarkSession
     {
         EnsureOpen();
         _preparedSql = SqlQueryCompiler.Compile(query);
-        _noAllocRunner = ResolveNoAllocRunner(query);
     }
 
-    public int ExecuteNoAlloc(QuerySpec query)
+    public QueryResult ExecuteForMeasurement(QuerySpec query)
     {
-        if (_persistentDb == null || _preparedSql == null || _noAllocRunner == null) return -1;
-        return _noAllocRunner(_persistentDb, _preparedSql);
+        if (_persistentDb == null || _preparedSql == null)
+        {
+            return new QueryResult
+            {
+                IsSuccess = false,
+                ErrorMessage = "SQLite ORM 측정용 쿼리가 준비되지 않았습니다."
+            };
+        }
+
+        return ExecuteInternal(_persistentDb, _preparedSql, query);
     }
 
     private void EnsureOpen()
@@ -100,6 +102,13 @@ public class SqliteORMQueryEngine : IQueryEngine, IQueryBenchmarkSession
 
     private QueryResult ExecuteInternal(SQLiteConnection db, QuerySpec query)
     {
+        if (query == null) return ExecuteInternal(db, null, null);
+        SqlCompilation compiled = SqlQueryCompiler.Compile(query);
+        return ExecuteInternal(db, compiled, query);
+    }
+
+    private static QueryResult ExecuteInternal(SQLiteConnection db, SqlCompilation compiled, QuerySpec query)
+    {
         var result = new QueryResult();
         if (query == null)
         {
@@ -110,7 +119,6 @@ public class SqliteORMQueryEngine : IQueryEngine, IQueryBenchmarkSession
 
         try
         {
-            SqlCompilation compiled = SqlQueryCompiler.Compile(query);
             Action<SQLiteConnection, SqlCompilation, QuerySpec, QueryResult> runner = ResolveVerificationRunner(query);
             runner(db, compiled, query, result);
             result.Complete(query);
@@ -151,44 +159,11 @@ public class SqliteORMQueryEngine : IQueryEngine, IQueryBenchmarkSession
         throw new NotSupportedException($"sqlite-net DTO가 없는 테이블입니다: {query.Table}");
     }
 
-    private static Func<SQLiteConnection, SqlCompilation, int> ResolveNoAllocRunner(QuerySpec query)
-    {
-        string t = query.Table ?? string.Empty;
-
-        if (query.Operation == QueryOperation.RelationTraversal)
-        {
-            if (t.StartsWith("Doc_", StringComparison.OrdinalIgnoreCase))
-            {
-                if (query.ComplexityLevel == 1) return CountTyped<SqliteDocRelationC1Row>;
-                if (query.ComplexityLevel == 2) return CountTyped<SqliteDocRelationC2Row>;
-                if (query.ComplexityLevel == 3) return CountTyped<SqliteDocRelationC3Row>;
-            }
-            if (t.StartsWith("Sparse_", StringComparison.OrdinalIgnoreCase))
-            {
-                return query.ComplexityLevel == 3
-                    ? (Func<SQLiteConnection, SqlCompilation, int>)CountTyped<SqliteSparseRelationC3Row>
-                    : CountTyped<SqliteSparseRelationRow>;
-            }
-            if (query.ComplexityLevel == 2) return query.Joins.Exists(j => j.Table.IndexOf("Tag", StringComparison.OrdinalIgnoreCase) >= 0) ? (Func<SQLiteConnection, SqlCompilation, int>)CountTyped<SqliteRelTagRow> : CountTyped<SqliteRelationC2Row>;
-            if (query.ComplexityLevel == 3) return CountTyped<SqliteRelationC3Row>;
-        }
-
-        if (NoAllocRunners.TryGetValue(t, out var runner)) return runner;
-        throw new NotSupportedException($"sqlite-net DTO가 없는 테이블입니다: {query.Table}");
-    }
-
     private static void ExecuteTyped<T>(SQLiteConnection db, SqlCompilation compiled, QuerySpec query, QueryResult result)
         where T : new()
     {
         List<T> rows = db.Query<T>(compiled.Sql, compiled.Parameters);
         for (int i = 0; i < rows.Count; i++) result.AddProjectedRow(query, ToDictionary(rows[i]));
-    }
-
-    private static int CountTyped<T>(SQLiteConnection db, SqlCompilation compiled)
-        where T : new()
-    {
-        List<T> rows = db.Query<T>(compiled.Sql, compiled.Parameters);
-        return rows.Count;
     }
 
     private static Dictionary<string, object> ToDictionary<T>(T value)

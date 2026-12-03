@@ -113,13 +113,17 @@ SQL과 NoSQL의 구조적 유불리를 공정하게 대조하기 위해 동일�
 | **대조군 (비-DB 직렬화)** | **FlatBuffers / MessagePack / Raw Binary / JSON** | 보류 | 읽기 전용 직렬화 대조군 (별도 조회 최적화 후 합류 예정) |
 
 ### 정밀 측정 프로토콜 (왜곡 방지 설계)
-단순 1회 실행 시 발생하는 초기화·박싱·콜드 캐시 왜곡을 제거하기 위해 `IQueryBenchmarkSession` 기반의 2단계 실행 구조를 사용합니다.
+단순 1회 실행 시 발생하는 초기화·콜드 캐시 왜곡을 줄이기 위해 `IQueryBenchmarkSession` 기반의 세션 실행 구조를 사용합니다. 공정 비교용 측정 경로는 엔진별로 행 수만 세는 축약 실행을 허용하지 않고, 동일한 `QuerySpec`의 필터·관계 탐색·Projection·정렬을 수행한 실제 `QueryResult`를 생성합니다.
 
-1. **사전 정확도 검증 (`ExecuteForVerification`)**: 측정 루프 밖에서 1회 실행해 `QueryResult.IsEquivalentTo`로 기준 결과(`SQLite ORM`)와의 데이터 일치를 검증합니다. (`Document`/`Sparse`는 검증 시에만 `DocumentUnwindHelper`로 중첩 필드를 평면화하여 공통 스칼라 컬럼 기준으로 비교)
-2. **커넥션 및 컴파일 분리 (`Prepare`)**: DB 파일 오픈, `sqlite3_prepare_v2`, `BsonExpression` 빌드, RocksDB 키 `byte[]` 인코딩을 측정 루프 밖에서 완료합니다.
-3. **반복 측정 및 할당량 산출 (`ExecuteNoAlloc`)**:
-   * **Warmup 5회** 후 **100회 반복** 실행하여 `Avg`, `Min`, `P95` (상위 5% 이상치 제외 상한), `Max (ms)` 산출
-   * `Dictionary<string, object>` 생성과 박싱을 배제한 네이티브 경로로 `GC.GetAllocatedBytesForCurrentThread()` 기준 **1회당 순수 할당 바이트(`Bytes/op`)** 측정
+1. **사전 정확도 검증 (`ExecuteForVerification`)**: 측정 루프 밖에서 1회 실행해 `QueryResult.IsEquivalentTo`로 기준 결과와의 데이터 일치를 검증합니다. (`Document`/`Sparse`는 검증 시 중첩 필드를 평면화하여 비교)
+2. **세션 준비 (`Prepare`)**: DB 연결을 유지하고 엔진별로 재사용 가능한 리소스를 준비합니다. 다만 측정 경로에서 쿼리 의미를 생략하거나 결과 행 수만 세는 구현은 허용하지 않습니다.
+3. **동일 의미의 반복 측정 (`ExecuteForMeasurement`)**:
+   * 기본 **Warmup 5회 / 측정 100회**를 사용하되, 결과 행 수가 큰 쿼리는 모든 엔진에 동일한 축소 반복 수를 적용합니다. 실제 반복 수는 `QUERY_JSON.MeasureIterations`에 기록합니다.
+   * 모든 엔진이 실제 `QueryResult`를 생성하므로 결과 객체·Projection·디코딩에 필요한 C# 관리 힙 할당량을 `GC.GetAllocatedBytesForCurrentThread()` 기준 **Bytes/op**로 측정합니다. 런타임이 해당 카운터를 지원하지 않으면 `-1`과 측정 불가 사유를 기록합니다.
+   * Gen0/Gen1/Gen2 GC 횟수와 마지막 결과 행 수를 함께 기록
+
+4. **구조화 로그**: `Benchmark_Results.txt`에 `[SESSION_JSON]`, `[QUERY_JSON]`, `[BULK_JSON]` 한 줄 JSON을 추가합니다. 세션 ID, 실제 SQL, 쿼리 해시, Shape/Scale/Complexity, 엔진, 결과 행 수, 실제 반복 수, 모든 시간 분위수, Bytes/op, 세대별 GC, 데이터 소스 크기, Unity/플랫폼/CPU 정보를 기록합니다. 성공뿐 아니라 검증 실패·측정 실패·시간 초과·취소도 `Status`와 `ErrorMessage`로 기록하고, 세션 종료 레코드로 고아 세션을 구분합니다. 벌크 로드는 실행 시간·관리 힙 메모리 변화·GC 횟수·데이터 소스 크기를 별도로 기록합니다.
+5. **실시간 진행률 UI**: 각 DB 엔진별로 쿼리 검증·준비·워밍업·반복 측정·정리 단계를 `[====  80%  ----]` 형식의 단일 상태 줄로 갱신합니다. 백그라운드 측정은 `IProgress<BenchmarkProgress>` 이벤트를 통해 Unity 메인 스레드로 전달하며, 진행률 줄은 일반 콘솔 로그와 분리해 같은 줄만 갱신합니다.
 
 ---
 
@@ -191,7 +195,7 @@ RocksDB는 순수 Key-Value 저장소(`Get`, `Seek`)이므로 SQL 조건 검색�
 ### 실험 환경 및 통제 변수 (측정 시 기록 필수)
 * **런타임 환경:** Unity 버전, OS, Scripting Backend (`Mono` vs `IL2CPP`), 실행 스레드(`UniTask.RunOnThreadPool`)
 * **데이터 생성 통제:** 고정 `Seed = 42`, 동일 난수 분포로 모든 포맷에 동일한 논리 데이터 생성
-* **측정 통제:** 사전 `GC.Collect()` 정리, `Warmup = 5회`, `Measure = 100회` 반복, 결과는 `Benchmark_Results.txt`에 자동 누적 기록
+* **측정 통제:** 사전 `GC.Collect()` 정리, 기본 `Warmup = 5회`, 기본 `Measure = 100회` 반복(대량 결과는 공통 축소 반복), 결과는 `Benchmark_Results.txt`에 자동 누적 기록. 엔진별 제한 시간과 수동 취소 경로를 함께 제공
 
 ### 아키텍처 선택 트레이드오프 (해석 가이드)
 * **정규화 조회·복합 필터·Zero-Alloc 우선** → `SQLite (Native C)`

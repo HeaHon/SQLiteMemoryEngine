@@ -9,6 +9,7 @@ public class BenchmarkRuntimeUI : MonoBehaviour
 {
     public event Action<DataShape, DataScale, DataComplexity, TargetFormat> OnRunAllRequested;
     public event Action<TargetFormat, DataShape, DataScale, DataComplexity, string> OnRunQueryRequested;
+    public event Action OnCancelRequested;
 
     private static readonly DataShape[] ShapeOptions = { DataShape.Relational, DataShape.Document, DataShape.Sparse };
     private static readonly DataScale[] ScaleOptions = { DataScale.S100, DataScale.S1K, DataScale.S10K, DataScale.S100K };
@@ -20,6 +21,7 @@ public class BenchmarkRuntimeUI : MonoBehaviour
     private InputField queryInputField;
 
     private List<string> displayLines = new List<string>();
+    private string progressStatusLine;
     private Text resultOutputText;
     private ScrollRect scrollRect;
 
@@ -77,6 +79,9 @@ public class BenchmarkRuntimeUI : MonoBehaviour
             ClearOutput();
             AppendOutput("System: Console Cleared.");
         });
+
+        var cancelBtn = CreateAbsoluteButton(p, "Cancel Running", new Color(0.75f, 0.35f, 0.12f), new Vector2(-150, -15), new Vector2(120, 28), true);
+        cancelBtn.onClick.AddListener(() => OnCancelRequested?.Invoke());
 
         // --- 섹션 1: Shape & Scale & Complexity 설정 ---
         CreateAbsoluteLabel(p, "Shape:", 12, TextAnchor.MiddleRight, Color.gray, new Vector2(20, -55), new Vector2(55, 24));
@@ -172,8 +177,8 @@ public class BenchmarkRuntimeUI : MonoBehaviour
         scrollRectTransform.anchorMin = new Vector2(0, 1);
         scrollRectTransform.anchorMax = new Vector2(1, 1);
         scrollRectTransform.pivot = new Vector2(0.5f, 1);
-        scrollRectTransform.anchoredPosition = new Vector2(0, -350);
-        scrollRectTransform.sizeDelta = new Vector2(-40, 660);
+        scrollRectTransform.anchoredPosition = new Vector2(0, -322);
+        scrollRectTransform.sizeDelta = new Vector2(-40, 688);
 
         var viewportObj = CreateUIObject("Viewport", scrollObj.transform);
         SetRectTransform(viewportObj.GetComponent<RectTransform>(), Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
@@ -275,19 +280,38 @@ public class BenchmarkRuntimeUI : MonoBehaviour
         displayLines.Add(message);
         if (displayLines.Count > 200) displayLines.RemoveAt(0);
 
-        if (resultOutputText != null) resultOutputText.text = string.Join("\n\n", displayLines);
-        if (scrollRect != null)
-        {
-            Canvas.ForceUpdateCanvases();
-            scrollRect.verticalNormalizedPosition = 0f;
-        }
+        RefreshOutputView();
         Debug.Log(message);
+    }
+
+    public void UpdateProgressLine(string message)
+    {
+        progressStatusLine = message;
+        RefreshOutputView();
     }
 
     public void ClearOutput()
     {
         displayLines.Clear();
-        if (resultOutputText != null) resultOutputText.text = string.Empty;
+        progressStatusLine = null;
+        RefreshOutputView();
+    }
+
+    private void RefreshOutputView()
+    {
+        if (resultOutputText != null)
+        {
+            string body = string.Join("\n\n", displayLines);
+            resultOutputText.text = string.IsNullOrEmpty(progressStatusLine)
+                ? body
+                : (string.IsNullOrEmpty(body) ? progressStatusLine : $"{body}\n\n{progressStatusLine}");
+        }
+
+        if (scrollRect != null)
+        {
+            Canvas.ForceUpdateCanvases();
+            scrollRect.verticalNormalizedPosition = 0f;
+        }
     }
 
     private string GetCaseQuery(DataShape shape, DataScale scale, DataComplexity complexity, char caseType)
@@ -401,7 +425,7 @@ public class BenchmarkRuntimeUI : MonoBehaviour
         rect.offsetMax = offsetMax;
     }
 
-    private void CreateAbsoluteLabel(Transform parent, string text, int fontSize, TextAnchor alignment, Color color, Vector2 anchoredPos, Vector2 size, bool isBold = false)
+    private Text CreateAbsoluteLabel(Transform parent, string text, int fontSize, TextAnchor alignment, Color color, Vector2 anchoredPos, Vector2 size, bool isBold = false)
     {
         var obj = CreateUIObject("Label", parent);
         var rect = obj.GetComponent<RectTransform>();
@@ -418,6 +442,7 @@ public class BenchmarkRuntimeUI : MonoBehaviour
         label.color = color;
         label.alignment = alignment;
         if (isBold) label.fontStyle = FontStyle.Bold;
+        return label;
     }
 
     private Dropdown CreateAbsoluteDropdown(Transform parent, List<string> options, Vector2 anchoredPos, Vector2 size)
