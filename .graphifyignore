@@ -1,0 +1,48 @@
+# Graphify output
+/graphify-out/
+
+# Unity caches, local settings, and build output
+/.utmp/
+/[Ll]ibrary/
+/[Tt]emp/
+/[Ll]ogs/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Uu]ser[Ss]ettings/
+
+# IDE and generated Unity project files
+/.vs/
+/.vscode/
+/.idea/
+/*.csproj
+/*.sln
+/*.slnx
+
+# Third-party packages, native plugins, and bundled tools
+/Assets/Packages/
+/Assets/Plugins/
+/Assets/ThirdParty/
+/Assets/LFS/
+/Assets/TextMesh Pro/
+/Assets/TutorialInfo/
+/Assets/Tools/FlatBuffers/
+
+# Benchmark datasets, results, and generated FlatBuffers bindings
+# Keep the source schema in Assets/GameData/Schemas.
+/Assets/StreamingAssets/
+/Assets/Logs/
+/Assets/GameData/Generated/
+
+# Unity metadata and serialized assets
+*.meta
+*.unity
+*.prefab
+*.asset
+*.mat
+*.anim
+*.controller
+
+# Compiled binaries and debug symbols
+*.dll
+*.pdb
