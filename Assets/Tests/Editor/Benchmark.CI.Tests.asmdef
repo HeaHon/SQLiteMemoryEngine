@@ -1,0 +1,10 @@
+{
+  "name": "Benchmark.CI.Tests",
+  "includePlatforms": [
+    "Editor"
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ],
+  "autoReferenced": false
+}

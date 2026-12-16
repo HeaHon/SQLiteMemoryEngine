@@ -124,5 +124,14 @@ Assets/StreamingAssets/FlatBuffers
 /Tools/LocalOnly/*
 !/Tools/LocalOnly/.gitkeep
 
-# Graphify's machine-local project root
-/graphify-out/.graphify_root
+# Graphify - Ignore generated internal files
+/graphify-out/*
+
+# Graphify - Track shared analysis artifacts
+!/graphify-out/graph.json
+!/graphify-out/GRAPH_REPORT.md
+!/graphify-out/graph.html
+
+# CI output
+/dist/
+/test-results/

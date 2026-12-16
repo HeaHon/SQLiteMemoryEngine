@@ -31,3 +31,9 @@
 - 그래프에는 오래된 관계나 추론된 연결이 있을 수 있고, `.graphifyignore`에 따라 Unity 씬·프리팹·생성 파일 등이 빠질 수 있다. 실제 동작과 변경 범위는 현재 소스 및 관련 Unity 에셋에서 확인한다.
 
 Headroom과 Ponytail의 사용 주체는 Claude Code로 한정한다. 사용 방식은 [CLAUDE.md](CLAUDE.md)를 따른다.
+
+## Git 및 CI/CD
+
+- [버전 정책](docs/VERSIONING.md), [배포 정책](docs/DEPLOYMENT.md), [Unity CI/CD](docs/UNITY-CICD.md)를 따른다.
+- 생성 데이터는 Git에 포함하지 않는다. 사용자 승인 없이 커밋, 푸시, 병합, 릴리스하지 않는다.
+- 실행하지 않은 테스트를 성공으로 보고하지 않는다.
