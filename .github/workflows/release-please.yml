@@ -1,0 +1,59 @@
+name: Release Please
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-please-main
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+      sha: ${{ steps.release.outputs.sha }}
+    steps:
+      - uses: actions/create-github-app-token@v2
+        id: app
+        with:
+          app-id: ${{ vars.DEV_AUTOMATION_APP_ID }}
+          private-key: ${{ secrets.DEV_AUTOMATION_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+      - uses: googleapis/release-please-action@v4
+        id: release
+        with:
+          token: ${{ steps.app.outputs.token }}
+          target-branch: main
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+  cd:
+    needs: release
+    if: needs.release.outputs.created == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/cd.yml
+    with:
+      ref: ${{ needs.release.outputs.tag }}
+      expected_commit_sha: ${{ needs.release.outputs.sha }}
+      mode: release
+    secrets:
+      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+      UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+  sync:
+    needs: [release, cd]
+    if: needs.release.outputs.created == 'true' && needs.cd.result == 'success'
+    uses: ./.github/workflows/sync-develop.yml
+    with:
+      release_tag: ${{ needs.release.outputs.tag }}
+      expected_commit_sha: ${{ needs.release.outputs.sha }}
+      mode: sync
+    secrets:
+      DEV_AUTOMATION_PRIVATE_KEY: ${{ secrets.DEV_AUTOMATION_PRIVATE_KEY }}

@@ -1,0 +1,132 @@
+name: Branch Policy
+
+on:
+  pull_request:
+    branches:
+      - main
+      - develop
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
+      - ready_for_review
+
+permissions: {}
+
+concurrency:
+  group: branch-policy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  branch-policy:
+    name: Branch Policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Validate Branch Policy
+        shell: bash
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.event.pull_request.base.repo.full_name }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          AUTOMATION_BOT_LOGIN: ${{ vars.DEV_AUTOMATION_BOT_LOGIN }}
+        run: |
+          set -euo pipefail
+
+          ALLOWED=false
+          REASON="Branch combination is not allowed."
+
+          echo "Source repository: $HEAD_REPO"
+          echo "Target repository: $BASE_REPO"
+          echo "Source branch: $HEAD_REF"
+          echo "Target branch: $BASE_REF"
+          echo "PR author: $PR_AUTHOR"
+
+          if [[ -z "$HEAD_REPO" || -z "$BASE_REPO" || "$HEAD_REPO" != "$BASE_REPO" ]]; then
+            REASON="Cross-repository pull requests are not allowed."
+
+          elif [[ "$BASE_REF" == "main" ]]; then
+            case "$HEAD_REF" in
+              develop)
+                ALLOWED=true
+                REASON="Develop integration is allowed."
+                ;;
+
+              hotfix/*)
+                ALLOWED=true
+                REASON="Hotfix integration is allowed."
+                ;;
+
+              release-please--branches--main|release-please--branches--main--components--SQLiteMemoryEngine)
+
+                if [[ "$PR_AUTHOR" == "github-actions[bot]" ]] ||
+                   [[ -n "$AUTOMATION_BOT_LOGIN" &&
+                      "$PR_AUTHOR" == "$AUTOMATION_BOT_LOGIN" ]]; then
+
+                  ALLOWED=true
+                  REASON="Authorized Release Please pull request is allowed."
+
+                else
+
+                  REASON="Invalid Release Please pull request author."
+
+                fi
+                ;;
+
+              *)
+                REASON="Only develop, hotfix, and authorized Release Please branches may merge into main."
+                ;;
+            esac
+
+          elif [[ "$BASE_REF" == "develop" ]]; then
+            case "$HEAD_REF" in
+              main|feature/*|release/*|hotfix/*)
+                ALLOWED=true
+                REASON="Development integration is allowed."
+                ;;
+
+              sync/*)
+                if [[ "$HEAD_REF" =~ ^sync/release-v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+                  [[ -n "$AUTOMATION_BOT_LOGIN" ]] &&
+                  [[ "$PR_AUTHOR" == "$AUTOMATION_BOT_LOGIN" ]]; then
+
+                  ALLOWED=true
+                  REASON="Authorized release synchronization is allowed."
+
+                else
+
+                  REASON="Invalid synchronization branch or PR author."
+
+                fi
+                ;;
+
+              *)
+                REASON="Source branch is not allowed to merge into develop."
+                ;;
+            esac
+          fi
+
+          {
+            echo "## Branch Policy Summary"
+            echo ""
+            echo "| Item | Value |"
+            echo "| --- | --- |"
+            echo "| Source Branch | $HEAD_REF |"
+            echo "| Target Branch | $BASE_REF |"
+            echo "| Source Repository | $HEAD_REPO |"
+            echo "| Target Repository | $BASE_REPO |"
+            echo "| PR Author | $PR_AUTHOR |"
+            echo "| Allowed | $ALLOWED |"
+            echo "| Reason | $REASON |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ "$ALLOWED" != "true" ]]; then
+            echo "::error::$REASON"
+            exit 1
+          fi
+
+          echo "Branch policy validation passed."

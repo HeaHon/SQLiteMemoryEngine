@@ -12,3 +12,7 @@
 
 - 기존 구현과 호출 흐름을 먼저 확인한다. 재사용할 수 있는 코드와 인터페이스를 활용해 요구사항을 충족하는 최소한의 변경을 적용한다. [Ponytail 공식 저장소](https://github.com/DietrichGebert/ponytail)
 - 입력 검증, 오류 처리, 트랜잭션 정합성, 벤치마크의 공정성과 변경된 실행 경로의 검증을 지킨다.
+
+@docs/VERSIONING.md
+@docs/DEPLOYMENT.md
+@docs/UNITY-CICD.md

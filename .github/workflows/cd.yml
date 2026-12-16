@@ -1,0 +1,117 @@
+name: CD
+on:
+  workflow_call:
+    inputs:
+      ref: {type: string, required: true}
+      expected_commit_sha: {type: string, required: true}
+      mode: {type: string, default: validate}
+    secrets:
+      UNITY_LICENSE: {required: false}
+      UNITY_EMAIL: {required: false}
+      UNITY_PASSWORD: {required: false}
+      UNITY_SERIAL: {required: false}
+  workflow_dispatch:
+    inputs:
+      ref: {type: string, required: true, default: develop}
+      expected_commit_sha: {type: string, required: true}
+      mode: {type: choice, options: [validate, release], default: validate}
+permissions:
+  contents: read
+concurrency:
+  group: cd-${{ inputs.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          lfs: true
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve source
+        env:
+          REF: ${{ inputs.ref }}
+          SHA: ${{ inputs.expected_commit_sha }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$MODE" == release ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main && "$REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            actual=$(git rev-parse --verify "refs/tags/$REF^{commit}")
+            git merge-base --is-ancestor "$actual" origin/main
+          else
+            [[ "$MODE" == validate ]]
+            actual=$(git rev-parse --verify --end-of-options "$REF^{commit}" || git rev-parse --verify --end-of-options "origin/$REF^{commit}")
+          fi
+          [[ "$actual" == "$SHA" ]]
+          git checkout --detach "$actual"
+          if [[ "$MODE" == release ]]; then [[ "v$(cat version.txt)" == "$REF" ]]; fi
+      - id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/project.py
+          echo "version=$(cat version.txt)" >> "$GITHUB_OUTPUT"
+      - uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+        with:
+          targetPlatform: StandaloneWindows64
+          unityVersion: auto
+          buildName: SQLiteMemoryEngine
+          buildsPath: build
+          versioning: Custom
+          version: ${{ steps.version.outputs.version }}
+          allowDirtyBuild: true
+          customParameters: -benchmarkProfile ${{ inputs.mode == 'release' && 'release' || 'ci' }}
+      - run: python3 scripts/ci/package.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unity-release-${{ github.run_id }}
+          path: dist/
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+  publish:
+    needs: build
+    if: inputs.mode == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unity-release-${{ github.run_id }}
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.ref }}
+          SHA: ${{ inputs.expected_commit_sha }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum --check --strict SHA256SUMS.txt
+          [[ $(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha) == "$SHA" ]]
+          gh release view "$TAG" --json isDraft,isPrerelease | jq -e '(.isDraft or .isPrerelease) | not'
+          mkdir existing
+          gh release download "$TAG" --dir existing --pattern '*' || { [[ $(gh release view "$TAG" --json assets --jq '.assets | length') == 0 ]] || exit 1; }
+          files=("SQLiteMemoryEngine-$TAG-Windows-x64.zip" "BenchmarkData-$TAG.zip" SHA256SUMS.txt)
+          for f in "${files[@]}"; do
+            [[ -f "$f" ]]
+            if [[ -e "existing/$f" ]]; then cmp "$f" "existing/$f"; fi
+          done
+          for f in "${files[@]}"; do
+            if [[ ! -e "existing/$f" ]]; then gh release upload "$TAG" "$f"; fi
+          done
+          mkdir published
+          for f in "${files[@]}"; do
+            gh release download "$TAG" --pattern "$f" --dir published
+            cmp "$f" "published/$f"
+          done

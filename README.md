@@ -202,3 +202,7 @@ RocksDB는 순수 Key-Value 저장소(`Get`, `Seek`)이므로 SQL 조건 검색�
 * **중첩 객체 그래프 1-shot 로드·동적 스키마 유연성 우선** → `LiteDB` (단, C# Managed BSON 파싱·할당 비용 감수)
 * **대규모(`S100K`+) 단건 KV 포인트 조회 및 대량 순차 쓰기 우선** → `RocksDB`
 * **복합 상태 수정의 원자성·롤백 안정성 + 조건 검색 동시 충족** → `SQLite :memory:` 단독 관리 (연구 B·C안으로 정량 검증)
+
+## 개발 및 배포
+
+[Unity CI/CD 및 데이터 관리](docs/UNITY-CICD.md) · [버전 정책](docs/VERSIONING.md) · [배포 정책](docs/DEPLOYMENT.md)
