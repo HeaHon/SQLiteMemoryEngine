@@ -42,7 +42,7 @@ Phase 1은 Unity `6000.3.14f1` 배치에서 **133건 통과, 실패 0건, 종료
 | 21 | 게임 초기 `WorldState.RandomState`. 생성 중 이 상태를 소비하지 않는다. |
 
 - 정수 범위 샘플은 균등한 **하한 포함·상한 제외** 규칙을 쓴다. 폭을 양수 `ulong`으로 계산하고 `unchecked(0UL - bound) % bound`보다 작은 출력을 버린 후 모듈러를 적용한다. 셔플은 고정 방향의 Fisher–Yates와 같은 정수 샘플만 사용한다. 생성 순서는 엔티티/모델마다 명시적으로 고정한다.
-- 같은 입력은 생성 순서, 호출 횟수, 시스템 시간, 스레드, 현재 문화권과 독립적으로 같은 값을 생성해야 한다. 전역 난수, 런타임의 문자열 해시, Dictionary 열거 순서 및 현재 시간에 의존하는 값을 생성 규칙에서 제외한다. 이름에 넣는 숫자는 불변 문화권을 사용한다.
+- 같은 입력의 결과는 다른 데이터셋을 먼저 생성했는지, 생성 요청을 몇 번 호출했는지, 어떤 스레드·문화권에서 실행했는지에 영향을 받지 않아야 한다. 전역 난수, 런타임의 문자열 해시, Dictionary 열거 순서 및 현재 시간에 의존하는 값을 생성 규칙에서 제외한다. 이름에 넣는 숫자는 불변 문화권을 사용한다.
 - 같은 Seed·Scale·프로파일에서 C2는 C1의 모든 기존 행과 값을, C3는 C2의 모든 기존 행과 값을 보존한다. `WorldState`는 Tick/Turn 0, 스트림 21의 초기 상태, 다음 Entity ID를 공통으로 유지한다. 상위 단계의 인벤토리/상태이상 카운터는 각 키 공간의 최댓값 + 1이 된다. 하위 단계 투영을 비교할 때 비활성 키 공간 카운터만 1로 정규화한다. 원본 상태 해시에는 실제 카운터를 모두 포함한다. Phase 1 수동 fixture의 고정 카운터는 그대로 둔다.
 - 입력과 분포가 같은 경우 RuntimeScale을 바꿔도 같은 Complexity의 Master 건수와 내용은 유지한다. RuntimeScale 간 Runtime 접두 값 보존은 Phase 2의 비교 조건에 포함하지 않는다.
 
@@ -93,7 +93,7 @@ C1은 `2N + 1`, C2는 `19N + 1`, C3은 `38.5N + 1`이며 위 Runtime 합계는 W
 
 | 필드 | 계약 |
 | --- | --- |
-| `DatasetId` | `v2-`와 논리 입력의 SHA-256 소문자 64자리 hex. 고정 도메인 태그 `SQLiteMemoryEngine.DatasetId.V1`, 스키마 버전, 생성기 버전, MasterProfile, RuntimeEntityCount, Complexity, DataSeed, DistributionProfile을 고정 순서와 명시적 길이로 인코딩한다. |
+| `DatasetId` | `v2-`와 논리 입력의 SHA-256 소문자 64자리 hex. 고정 도메인 태그 `SQLiteMemoryEngine.DatasetId.V1`, 스키마 버전, 생성기 버전, MasterProfile, RuntimeEntityCount, Complexity, DataSeed, DistributionProfile을 순서대로 기록한다. 숫자와 문자열의 인코딩은 §5.2와 같다. |
 | `SchemaVersion`, `GeneratorVersion` | 스키마는 현재 Canonical의 2, 생성기 버전은 최초 `1`. 같은 요청에서 생성 결과가 바뀌는 알고리즘·스트림·분포 변경 시 생성기 버전을 올린다. |
 | `DataSeed`, `RuntimeScale`, `RuntimeEntityCount`, `Complexity`, `MasterScale`, `DistributionProfile` | 유효성 검사를 통과한 논리 입력. `MasterScale`에는 `RuntimeDefaultV1` 프로파일 식별자를 사용한다. enum 식별자와 숫자 표현 규칙을 명시한다. |
 | `LogicalRecordCounts` | 12개 Master 및 11개 Runtime 모델의 실제 건수. 비활성 모델도 0을 기록한다. Master/Runtime 소계와 WorldState 1 포함 여부가 명확해야 한다. |
@@ -107,7 +107,7 @@ C1은 `2N + 1`, C2는 `19N + 1`, C3은 `38.5N + 1`이며 위 Runtime 합계는 W
 
 - SHA-256에 해시 도메인 태그 `SQLiteMemoryEngine.CanonicalState.V1`, 형식 버전 `1`, 스키마 버전 `2`, Complexity, Master 섹션, Runtime 섹션을 차례로 입력한다. 명세의 모델 표 순서와 Phase 1 키 정의를 기준으로 모델 순서·숫자 태그·필드 순서를 구현에 명시한다. 각 모델은 태그, 행 수, 키 순으로 정렬된 행을 쓴다. 복합 키는 선언된 순서대로 비교하고 WorldState는 단일 행이다.
 - ID·enum·`int`는 고정 32비트, `long/ulong`은 고정 64비트, Boolean은 0/1 한 바이트, 숫자 바이트 순서는 little-endian으로 고정한다. UTF-8 문자열은 32비트 **바이트 길이**와 본문을 쓰고 null 길이는 -1, 빈 문자열 길이는 0으로 기록한다. 길이와 태그를 사용해 필드 경계를 분명히 한다.
-- `float`/ `double`은 각각 해당 폭의 IEEE 비트 패턴을 사용한다. NaN/무한대는 Phase 1 검증에서 거부하고, `-0`은 `+0`과 같은 상태로 해시한다. Attribute의 타입 태그와 모든 값 슬롯을 명시된 순서로 기록한다. 콘텐츠 전체를 문자열로 변환하지 않고, 출력은 SHA-256에 순차 전달한다.
+- `float`와 `double`은 각각 해당 폭의 IEEE 비트 패턴을 사용한다. NaN/무한대는 Phase 1 검증에서 거부하고, `-0`은 `+0`과 같은 상태로 해시한다. Attribute의 타입 태그와 모든 값 슬롯을 명시된 순서로 기록한다. 정규화 바이트는 SHA-256에 순차 전달한다.
 - 해시 함수는 모델의 모든 논리 필드를 기록하고 `WorldState`의 PRNG 상태 전체와 모든 다음 ID를 포함한다. 반영하지 않는 필드는 물리 저장 정보와 생성 요청에만 있는 메타데이터다. 유일 키가 깨진 상태는 검증 실패로 다룬다. Phase 1 fixture의 문화권 고정 문자열 비교는 수동 테스트 표현으로 남긴다.
 
 ## 6. 구현 순서와 통과 기준
@@ -119,7 +119,7 @@ C1은 `2N + 1`, C2는 `19N + 1`, C3은 `38.5N + 1`이며 위 Runtime 합계는 W
 | 3. 누적·재현성 | 독립 생성 호출에서 같은 입력의 Model 값, 해시, DatasetId가 일치한다. 호출 순서를 섞고 현재 문화권을 바꿔도 일치하며 원래 문화권은 복구한다. Seed 변경은 일반 B/C 케이스의 내용 및 DatasetId를 바꾼다. Complexity 증가 시 C1/C2 공통 레코드를 전체 필드로 대조하고, 비활성 카운터에는 §2 규칙을 적용한다. Scale이 바뀌어도 같은 Complexity의 Master 내용이 일치한다. |
 | 4. 해시 검출력 | 목록 순서를 바꾸면 동일 해시다. 행 수를 유지한 채 유효한 스탯 값, 복합 키, Attribute 타입/값, WorldState PRNG 또는 다음 ID의 하나를 각각 바꾸면 해시가 바뀐다. `-0/+0`은 같고, 유효한 가변 속성 키의 부재와 false·0·빈 문자열은 서로 다른 상태로 검증한다. S100/C2와 S100/C3의 `FixedV1` 기준 해시를 확정해 버전이 바뀌지 않은 상태에서 회귀를 감지한다. |
 | 5. Manifest | JSON으로 쓰고 다시 읽어 입력·논리 건수·해시 형식 버전·분포·null 물리 필드를 확인한다. 같은 요청의 DatasetId는 같고 Seed·Complexity·분포·Scale 중 하나가 바뀌면 다르다. 생성 실패의 경우 Manifest 파일 또는 완료 결과가 남지 않아야 한다. |
-| 6. 대표 부하와 Phase 1 회귀 | S10K/C2 기본 프로파일을 처음부터 두 번 생성해 결과와 해시를 대조한다. S100K/C1을 한 번 생성해 상한 Scale의 정확한 건수를 확인한다. S100K/C3 같은 고복잡도 대규모 실행은 선택 부하로 남기고 실행 여부를 기록한다. 기존 Phase 1 배치를 같은 Unity 버전에서 재실행하여 133건 기준을 확인한다. |
+| 6. 대표 부하와 Phase 1 회귀 | S1K/C1과 S100K/C1을 한 번씩 생성해 정확한 건수를 확인한다. S10K/C2 기본 프로파일은 처음부터 두 번 생성해 결과와 해시를 대조한다. S100K/C3 같은 고복잡도 대규모 실행은 선택 부하로 남기고 실행 여부를 기록한다. 기존 Phase 1 배치를 같은 Unity 버전에서 재실행하여 133건 기준을 확인한다. |
 
 Unity `6000.3.14f1`의 임시 복사본에서 아래 진입점을 각각 실행한다. V1 데이터가 포함된 원본 폴더에서는 생성 메뉴나 기존 벤치마크를 호출하지 않는다. 두 배치 모두 로그와 프로세스 종료 코드로 확인한다.
 
