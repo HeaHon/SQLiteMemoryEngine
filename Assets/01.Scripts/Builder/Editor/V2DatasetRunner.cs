@@ -47,6 +47,7 @@ internal sealed class V2ItemResult
     public long PhysicalTotal;
     public long Size;
     public string Message;
+    public Exception Cause;
 }
 
 internal sealed class V2RunResult
@@ -203,6 +204,7 @@ internal static class V2DatasetRunner
                     {
                         Item = item, Status = verifyOnly && absent ? V2ItemStatus.Missing : V2ItemStatus.Failed,
                         Message = verifyOnly && absent ? "경로 없음" : "Canonical 생성 실패: " + ex.Message,
+                        Cause = ex,
                     });
                 }
                 continue;
@@ -264,11 +266,11 @@ internal static class V2DatasetRunner
         }
         catch (V2ArtifactException ex)
         {
-            return Fail(item, V2ItemStatus.Failed, ex.Stage, ex.Message);
+            return Fail(item, V2ItemStatus.Failed, ex.Stage, ex.Message, ex);
         }
         catch (Exception ex) when (!(ex is OperationCanceledException))
         {
-            return Fail(item, V2ItemStatus.Failed, null, ex.GetType().Name + ": " + ex.Message);
+            return Fail(item, V2ItemStatus.Failed, null, ex.GetType().Name + ": " + ex.Message, ex);
         }
     }
 
@@ -280,11 +282,11 @@ internal static class V2DatasetRunner
         ct.ThrowIfCancellationRequested();
         V2Artifact a;
         try { a = V2DatasetBuilder.VerifyPublished(item.Directory, item.Format, item.Shape); }
-        catch (V2ArtifactException ex) { ct.ThrowIfCancellationRequested(); return Fail(item, bad, ex.Stage, ex.Message); }
+        catch (V2ArtifactException ex) { ct.ThrowIfCancellationRequested(); return Fail(item, bad, ex.Stage, ex.Message, ex); }
         catch (Exception ex) when (!(ex is OperationCanceledException))
         {
             ct.ThrowIfCancellationRequested();
-            return Fail(item, bad, null, ex.GetType().Name + ": " + ex.Message);
+            return Fail(item, bad, null, ex.GetType().Name + ": " + ex.Message, ex);
         }
         ct.ThrowIfCancellationRequested();
 
@@ -308,6 +310,6 @@ internal static class V2DatasetRunner
         PhysicalTotal = a.Manifest.PhysicalRecordCounts?.Values.Sum() ?? 0, Size = a.Manifest.DataSourceSize ?? 0,
     };
 
-    static V2ItemResult Fail(V2PlanItem item, V2ItemStatus status, V2BuildStage? stage, string message) =>
-        new V2ItemResult { Item = item, Status = status, Stage = stage, Message = message };
+    static V2ItemResult Fail(V2PlanItem item, V2ItemStatus status, V2BuildStage? stage, string message, Exception cause = null) =>
+        new V2ItemResult { Item = item, Status = status, Stage = stage, Message = message, Cause = cause };
 }

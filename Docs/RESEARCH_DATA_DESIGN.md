@@ -9,7 +9,7 @@
 | 데이터 스키마 버전 | V2 |
 | 연구 우선순위 | B → C → A |
 | 주요 개발 환경 | Unity / C# |
-| 문서 상태 | Phase 0~3.6 구현·검증 완료. Phase 3.7에서 Seed 42 데이터셋 144개 전수 검증을 마친 뒤 Phase 4~8 진행 |
+| 문서 상태 | Phase 0~3.6 구현·검증 완료. Phase 3.7은 Seed 42 데이터셋 133/144개 발행·재개방 검증 통과, 전수 검증 미완료 |
 | 검증 환경 | Unity 6000.3.14f1 Editor 배치 |
 | 주요 사용 대상 | 개발자, Codex, Claude Code |
 
@@ -1300,7 +1300,8 @@ Phase 7에서 A-09의 집계 결과 타입과 빈 결과 의미, A-10의 Master 
 
 - LiteDB
 
-- RocksDB는 기존 V1 비교군으로 유지하며 결과를 V2 공통 Master Data 비교와 별도로 기록한다. V2 비교 편입 조건은 §9.4를 따른다.
+- RocksDB는 기존 V1 비교군으로 유지한다. 기존 A안의 벌크 로드와 조회는 `Assets/StreamingAssets/RocksDB/<Shape>/<Scale>/GameData_<Scale>_<Complexity>_<Shape>/`를 사용한다. 2026-12-18 로컬 확인에서 Relational·Document·Sparse × 4 Scale × C1~C3의 기존 묶음 36개를 확인했고, 각각의 복제본을 읽기 전용으로 열어 키 조회를 검증했다. [기존 A안 RocksDB 조회](../Assets/01.Scripts/Query/QueryEngines/RocksDbQueryEngine.cs) · [기존 V1 생성 메뉴](../Assets/01.Scripts/Builder/Editor/DBGenerator.cs)
+- 기존 RocksDB 발행물은 Git에서 제외돼 있다. 다른 체크아웃에서 V1 데이터가 필요하면 기존 V1 생성 메뉴로 준비한다. A안의 V1 RocksDB 결과는 V2 공통 Master Data 비교와 별도로 기록한다. V2 비교 편입 조건은 §9.4를 따른다.
 
 FlatBuffers, MessagePack, Raw Binary, JSON의 추가 조회 최적화는 후순위로 유지한다.
 
@@ -1483,8 +1484,11 @@ Phase 3.6은 디스크에 쓰지 않고 144개 고유 경로와 24개 DatasetId�
 
 Phase 3.2는 같은 S100 여섯 요청을 네 조합으로 발행·재개방해 Canonical 해시와 논리 건수를 대조했다. LiteDB Relational 헤더의 추가 스칼라·중첩 문서와 필수 필드를 문서·배열로 바꾼 파일이 재개방에서 거부되는지도 확인했다. Phase 3.1 회귀는 기존 세 조합의 S100과 SQLite Document의 실수 언더플로를, Phase 3 회귀는 기존 두 조합의 S100 파일 12개와 S10K/C2/FixedV1을 검증한다. S100K 부하와 전체 144개 검증은 Phase 3.7 범위다.
 
+Phase 3.7의 `Regression` 배치는 출력·환경별 증적 분리, 동일 파일의 쓰기 증적 재사용, 취소·OOM 안전 중단 및 기존 발행 경로 보호를 검증했다. S100/C2/FixedV1의 여섯 조합에서 HP·좌표·인벤토리 변경과 강제 실패 후 롤백도 통과했다. 실제 전수 발행 및 읽기 전용 검증의 진행 상태는 §19의 Phase 3.7에 기록한다.
+
 | 배치 진입점 | 통과 | 실패 | 종료 코드 |
 | - | -: | -: | -: |
+| `ResearchDataPhase37Validation.RunPhase37` (`Regression`) | 58 | 0 | 0 |
 | `ResearchDataPhase36Validation.RunPhase36` | 86 | 0 | 0 |
 | `ResearchDataPhase35Validation.RunPhase35` | 183 | 0 | 0 |
 | `ResearchDataPhase34Validation.RunPhase34` | 166 | 0 | 0 |
@@ -1498,6 +1502,7 @@ Phase 3.2는 같은 S100 여섯 요청을 네 조합으로 발행·재개방해 
 Phase 3·3.1·3.2·3.4의 통과 수는 Sparse 저장 조합의 지원 범위를 갱신한 배치를 기준으로 한다.
 
 ```text
+Unity -batchmode -nographics -projectPath "<임시 프로젝트>" -executeMethod ResearchDataPhase37Validation.RunPhase37 -sme37Mode VerifyOnly -sme37OutputRoot "<원본 프로젝트>/Assets/StreamingAssets" -sme37ReportRoot "<별도 보고 경로>" -logFile "<Phase 3.7 로그>"
 Unity -batchmode -nographics -projectPath "<임시 프로젝트>" -executeMethod ResearchDataPhase36Validation.RunPhase36 -logFile "<Phase 3.6 로그>"
 Unity -batchmode -nographics -projectPath "<임시 프로젝트>" -executeMethod ResearchDataPhase35Validation.RunPhase35 -logFile "<Phase 3.5 로그>"
 Unity -batchmode -nographics -projectPath "<임시 프로젝트>" -executeMethod ResearchDataPhase34Validation.RunPhase34 -logFile "<Phase 3.4 로그>"
@@ -1557,8 +1562,9 @@ Unity의 **Tools → Benchmark Data Generator V2...**에서 포맷·Shape·Scale
 시드 하나당 24개 논리 요청과 요청별 여섯 저장 조합으로 총 144개 경로를 계획한다. Scale당 36개, 포맷당 72개, 분포당 72개다. SQLite Native와 ORM은 같은 SQLite 파일을 공유하며 하나의 물리 조합으로 센다. 기존 파일명과 발행 경로는 §17.3.2의 재사용 규칙을 따른다.
 
 - `Generate Selected`는 선택한 조합을 실행하고, `Generate All`은 현재 시드의 모든 축을 사용하며 선택을 보존한다. `Verify Existing`은 선택한 파일만 읽기 전용으로 검증하고 누락 경로는 기록한다. 같은 논리 요청의 Canonical 데이터는 한 번 생성해 해당 저장 조합에 전달한다. 기존 파일을 재개방하는 동안 현재 조합과 단계, 완료 수를 표시한다. [V2 Editor](../Assets/01.Scripts/Builder/Editor/V2DBGenerator.cs) · [계획 및 실행기](../Assets/01.Scripts/Builder/Editor/V2DatasetRunner.cs)
+- 메뉴의 진행 수에는 완료 처리한 누락·충돌·실패도 포함된다. 생성 실행의 성공 발행·재사용 수는 `Created`와 `Reused`의 합계로 기록한다. `Verified`는 검증 전용 실행의 성공 상태다.
 - 취소는 누락 경로를 순회하는 중에도 다음 항목에서 반영된다. 발행 전 `ReadBack`·`Manifest` 단계에서는 토큰을 확인하고 후속 작업 전에 멈춘다. 이미 시작된 읽기 호출은 끝난 뒤 취소를 확인한다. 앞서 발행한 묶음과 기존 파일을 보존하고 현재 쓰기의 staging을 정리한다. 취소한 항목과 미시작 항목은 별도로 기록한다.
-- 144개 전수 실행과 검증은 Phase 3.7에서 수행한다. 검증이 끝난 생성물의 상시 보관과 Git 커밋은 별도로 결정한다.
+- 144개 전수 실행과 검증은 Phase 3.7에서 수행한다. `Assets/StreamingAssets`는 Git에서 제외돼 있어 브랜치 병합으로 발행물이 전달되지 않는다. 검증이 끝난 생성물의 상시 보관 위치는 별도로 결정한다. [Git 제외 규칙](../.gitignore)
 
 ### 17.3.2 기존 V2 저장 스키마와 발행물 재사용
 
@@ -1595,7 +1601,7 @@ Seed 42의 S100/`FixedV1`에서 확인한 물리 합계는 다음과 같다. SQL
 | `Assets/01.Scripts/Builder/` | CanonicalDataSpec, CanonicalDataGenerator, DatasetManifest, V2DatasetBuilder |
 | `Assets/01.Scripts/Builder/Editor/` | V2 생성 메뉴, 조합 계획, 생성·재개방 실행기 |
 | `Assets/01.Scripts/Builder/FormatBuilder/` | SQLite·LiteDB의 Relational·Document·Sparse 및 기존 V1 포맷 Builder |
-| `Assets/01.Scripts/Editor/` | §16.5의 Phase 1·2·3·3.1·3.2·3.3·3.4·3.5·3.6 배치 검증 |
+| `Assets/01.Scripts/Editor/` | §16.5의 Phase 1·2·3·3.1·3.2·3.3·3.4·3.5·3.6·3.7 배치 검증 |
 | `Assets/01.Scripts/Query/`, `Assets/01.Scripts/Bulk Loading/` | 기존 A안의 조회·로드·측정 |
 
 Phase 3.7에서 생성 도구를 사용해 여섯 저장 조합의 전수 검증을 진행한다. 이후 Workload와 B/C 런타임 세션, 벤치마크를 새 파일로 추가한다. 기존 구조와 호출 경계를 재사용하고 Unity의 `.meta` 및 GUID 참조를 보존한다.
@@ -1619,13 +1625,34 @@ Phase 3.7에서 생성 도구를 사용해 여섯 저장 조합의 전수 검증
 
 완료된 단계의 배치 진입점은 §16.5에 있다. 기존 검증 결과는 보존하며 다음 확장 단계의 성공으로 간주하지 않는다.
 
-## Phase 3.7 — 전체 데이터셋 검증 및 스키마 확정 (P0, 미착수 계획)
+## Phase 3.7 — 전체 데이터셋 검증 및 스키마 확정 (P0, 전수 검증 미완료)
+
+### 2026-12-18 발행 및 재개방 결과
+
+Unity V2 생성 메뉴에서 Seed 42의 전체 계획 144개를 실행하고 S100K에서 취소했다. 메뉴 결과는 신규 109개, 재사용 24개, 취소 1개, 미시작 10개다. `Assets/StreamingAssets/V2`의 최종 경로에는 DB·Manifest 묶음 133개가 있고 staging 디렉터리는 남아 있지 않았다.
+
+| Scale | 발행 | 재개방 통과 | 미발행 |
+| --- | ---: | ---: | ---: |
+| S100 | 36 | 36 | 0 |
+| S1K | 36 | 36 | 0 |
+| S10K | 36 | 36 | 0 |
+| S100K | 25 | 25 | 11 |
+| **합계** | **133** | **133** | **11** |
+
+Unity `6000.3.14f1`의 `VerifyOnly` 실행 `20261217T215513Z-9d1fab`에서 133개를 읽기 전용으로 열어 Canonical 해시, 모델별 논리 건수, 테이블·컬렉션별 물리 건수 및 분포가 일치함을 확인했다. 여섯 저장 조합을 갖춘 DatasetId는 22/24개다. 배치 종료 코드 1은 미발행 11개와 미완비 DatasetId 2개를 반영하며, 발행 파일의 검증 실패는 0건이다. 항목별 해시와 메모리 바이트는 증적 범위의 `items/*.json`, 집계와 누락 목록은 `summary.json`에 기록됐다.
+
+남은 11개는 모두 S100K/C3_High다. FixedV1은 SQLite Relational 발행을 마쳤으며 SQLite Document·Sparse와 LiteDB 세 Shape가 남았다. WeightedV1은 SQLite·LiteDB의 세 Shape 전체가 남았다. 메뉴를 다시 실행할 때 S100K/C3_High와 두 분포를 선택하면 검증을 통과한 기존 묶음을 재사용한다. 같은 증적 범위에서 `VerifyOnly`를 재개할 때 `-sme37Scales S100K -sme37Complexities C3_High`로 범위를 제한할 수 있다. 이전 통과 파일은 DB·Manifest의 SHA-256이 같을 때 집계에 유지한다.
+
+S100K 메모리 증적은 쓰기 0/36개, 재개방 25/36개다. 재개방 구간에서 이 배치가 관측한 최대값은 Working Set 4,753,915,904바이트, Private Bytes 6,832,803,840바이트다. V2 메뉴의 발행 결과에는 구간별 메모리 증적이 없다. 쓰기 증적은 별도의 격리 측정 루트에서 같은 요청으로 쓰기를 실행해 수집한다.
 
 ### Phase 3.7 검증 게이트
 
 - Seed 42로 S100, S1K, S10K, S100K 각각에서 6개 Format × Shape 조합, C1~C3, FixedV1·WeightedV1을 전수 실행한다. Scale당 36개, 총 144개의 실제 DB·Manifest 묶음을 발행하고 재개방 검증한다. 이미 발행한 묶음은 이번 검증에서 §17.3.2의 재사용 조건을 충족하면 포함할 수 있다.
 - 144개 각각에서 Manifest 요청·저장 스키마·크기·물리 건수를 확인하고, 실제 DB를 복원하여 논리 건수·참조 무결성·Canonical State Hash를 원본 Canonical 데이터와 대조한다. 같은 DatasetId를 가진 여섯 조합의 논리 결과는 모두 일치해야 한다.
-- 대규모 조합은 순차 실행할 수 있다. S100K의 저장·재개방 중 최대 메모리와 각 조합의 물리 건수, 파일 크기, 검증 상태를 기록한다. 자원 제약으로 중단하면 실패·미실행 조합을 기록하고 이어서 검증한다.
+- 대규모 조합은 순차 실행할 수 있다. S100K 저장·재개방에서 Unity 프로세스의 Working Set과 Private Bytes를 기본 100 ms 간격 및 구간 양 끝에서 샘플링한다. 시작·최대 관측·종료 바이트와 실제 간격·샘플 수·실행 환경을 기록하고, 각 조합의 물리 건수·파일 크기·검증 상태를 함께 남긴다. 자원 제약으로 중단하면 실패·미실행 조합을 기록하고 이어서 검증한다.
+- Phase 3.7 배치는 `-sme37ReportRoot` 아래에 출력 경로·실행 환경·빌드 버전으로 구분한 증적 디렉터리를 만든다. 이전 쓰기 측정은 같은 증적 범위에서 DB와 Manifest의 SHA-256이 모두 같을 때 이어받는다. 기존 형식으로 남은 증적은 그대로 보관하고, 기존 DB는 새 범위에서 읽기 전용으로 재개방 검증할 수 있다.
+- 발행 또는 검증 전용 실행 중 증적 디렉터리에 `cancel.request`를 만들거나 `-sme37CancelFile`로 지정한 파일을 만들면 다음 안전 지점에서 중단한다. 취소·OOM이 발생한 항목과 이후 미실행 항목을 기록한다. 재개 전 취소 파일을 제거한다. 기존 `StreamingAssets`와 읽기 전용 후보 경로를 발행·보고·별도 측정 위치로 사용할 수 없다.
+- `-sme37Mode Regression`은 격리된 S100 fixture에서 이 보호 동작과 여섯 저장 조합의 대표 변경·롤백을 확인한다.
 - 기존 V1 및 Phase 1~3.6 회귀 테스트, Unity 컴파일, 실패·취소·충돌 보호를 검증한다.
 - 소규모 C2 데이터에서 HP 조회·변경, 좌표 갱신, 인벤토리 변경, 복합 트랜잭션 실패 복구의 대표 연산을 여섯 조합에 대해 확인한다. 이는 스키마 적합성 검증이며 B안 성능 벤치마크가 아니다. 원본 발행 파일은 변경하지 않는다.
 - 144개 모두 통과하고 나머지 회귀·대표 연산 검증을 마치면, 결과를 문서화하고 개발자 확인을 거쳐 V2 스키마를 확정한다. 이때 Phase 3.7을 완료하고 Phase 4로 진행한다.
@@ -1730,13 +1757,15 @@ Phase 3.7에서 생성 도구를 사용해 여섯 저장 조합의 전수 검증
 
 ### 20.1.1 데이터셋 선행 완료 게이트
 
-- [ ] SQLite 및 LiteDB 각각 Relational, Document, Sparse 지원
-- [ ] 4개 Scale, 3개 Complexity, 2개 Distribution 지원
+- [x] SQLite 및 LiteDB 각각 Relational, Document, Sparse 지원
+- [x] 4개 Scale, 3개 Complexity, 2개 Distribution 지원
 - [x] Seed 42 기준 144개 기본 조합 생성 기능 및 Editor 도구 확장
 - [ ] Phase 3.7에서 Seed 42 기준 144개 실제 DB·Manifest 발행 또는 검증 후 재사용, 전수 재개방·Canonical State Hash 검증 통과
-- [ ] 대표 변경·트랜잭션 검증과 S100K 최대 메모리 기록
-- [ ] 실패·취소·충돌 처리 및 V1 보호
-- [ ] Unity 컴파일 및 회귀 검증, 조합별 검증 결과 기록
+- [x] 격리 S100 대표 변경·트랜잭션 복구 검증
+- [ ] S100K 36개 쓰기·재개방 최대 메모리 기록
+- [x] 실패·취소·충돌 처리 및 V1 보존 검증
+- [x] Unity 컴파일 및 Phase 3.7·3.6~1 회귀 검증
+- [ ] 전체 144개 조합별 최종 검증 결과 기록
 - [ ] 개발자 확인 후 스키마 확정
 
 ## 20.2 연구 B안
@@ -1917,4 +1946,4 @@ Phase 0~3.6에서 검증한 데이터 기반을 사용해 요청된 단계만 �
 
 # 설계 검증 상태
 
-이 문서는 Phase 0~3.6의 구현 계약과 Phase 3.7 및 Phase 4~8 계획을 기록한다. Unity Editor의 데이터 배치 결과와 실행 범위는 §16.5에 있다. 워크로드 비율, 기본 측정 횟수, 프레임 예산은 후속 벤치마크의 설정과 목표다.
+이 문서는 Phase 0~3.6의 구현 계약, Phase 3.7의 진행 상황 및 Phase 4~8 계획을 기록한다. Unity Editor의 데이터 배치 결과와 실행 범위는 §16.5에 있다. 워크로드 비율, 기본 측정 횟수, 프레임 예산은 후속 벤치마크의 설정과 목표다.
