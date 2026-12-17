@@ -9,7 +9,7 @@
 | 데이터 스키마 버전 | V2 |
 | 연구 우선순위 | B → C → A |
 | 주요 개발 환경 | Unity / C# |
-| 문서 상태 | Phase 0~3.2 구현·검증 완료. Phase 3.3~3.7에서 공통 데이터셋을 완성하고 Seed 42 데이터셋 144개를 검증한 뒤 Phase 4~8 진행 |
+| 문서 상태 | Phase 0~3.3 구현·검증 완료. Phase 3.4~3.7에서 공통 데이터셋을 완성하고 Seed 42 데이터셋 144개를 검증한 뒤 Phase 4~8 진행 |
 | 검증 환경 | Unity 6000.3.14f1 Editor 배치 |
 | 주요 사용 대상 | 개발자, Codex, Claude Code |
 
@@ -266,7 +266,7 @@ Canonical Game Dataset
 | StateVerifier | 데이터 및 연산 결과 정합성 검증 |
 | BenchmarkLogger | 측정 결과 기록 |
 
-`CanonicalDataGenerator.Generate(spec)`가 반환한 논리 데이터와 초기 Manifest를 `V2DatasetBuilder.Build(result, spec, format, shape, outputRoot)`에 전달한다. 현재 SQLite와 LiteDB 각각 Relational·Document를 지원하며 Phase 3.3~3.5에서 Sparse를 추가해 여섯 조합으로 확장한다. 발행 이후에는 `VerifyPublished(artifactDirectory, format, shape)`로 실제 저장 상태를 확인한다. 생성기에 Shape·Format·WorkloadSeed를 전달할 필요는 없다. [생성기](../Assets/01.Scripts/Builder/CanonicalDataGenerator.cs) · [V2 Builder](../Assets/01.Scripts/Builder/V2DatasetBuilder.cs)
+`CanonicalDataGenerator.Generate(spec)`가 반환한 논리 데이터와 초기 Manifest를 `V2DatasetBuilder.Build(result, spec, format, shape, outputRoot)`에 전달한다. 현재 SQLite와 LiteDB 각각 Relational·Document를 지원한다. Phase 3.3에서 구현한 Sparse 메모리 변환을 바탕으로 Phase 3.4~3.5에서 Sparse 파일 저장을 추가해 여섯 조합으로 확장한다. 발행 이후에는 `VerifyPublished(artifactDirectory, format, shape)`로 실제 저장 상태를 확인한다. 생성기에 Shape·Format·WorkloadSeed를 전달할 필요는 없다. [생성기](../Assets/01.Scripts/Builder/CanonicalDataGenerator.cs) · [V2 Builder](../Assets/01.Scripts/Builder/V2DatasetBuilder.cs)
 
 ## 5.3 연구 도메인
 
@@ -740,7 +740,11 @@ SQLite Document는 같은 문서 필드와 소유권으로 `v2_entities` 및 Mas
 
 ## 9.3 Sparse
 
-공통 상태 및 타입별 가변 속성을 표현하는 데이터 구조이다.
+`SparseMapper`는 Canonical 데이터와 엔진 독립 메모리 표현을 양방향으로 변환한다. 기본 22개 모델은 관계형 매핑의 이름과 열 순서를 따르는 행으로 구성한다. 해당 복잡도에서 비활성화된 모델의 행 목록은 비어 있다. 기본 모델은 필수 필드 타입을 보존하고, 가변 속성은 C3의 `EntityAttribute`를 `EntityId → AttributeId → 타입과 값`으로 분리해 보존한다. `BaseTableNames`는 읽기 전용 목록이다. 내부 열 정의는 매퍼 초기화 때 복사하며, 관계형 테이블과 열 배열 참조는 Sparse 공개 API를 통해 노출되지 않는다. [Sparse Mapper](../Assets/01.Scripts/Data/Mapping/SparseMapper.cs)
+
+활성 가변 값은 Integer `long`, Real `double`, Text `string`, Boolean `bool`로 표현한다. 키가 없는 상태와 값이 0, `false`, 빈 문자열인 상태를 구분한다. 활성 값에 `null`을 넣으면 변환을 거부한다. Canonical 역변환에서는 비활성 숫자 슬롯을 0으로, 비활성 문자열 슬롯을 `null`로 복원한다. 양방향에서 Canonical 검증을 수행한다.
+
+아래는 타입별 속성을 설명하기 위한 예시다.
 
 ```json
 {
@@ -1463,10 +1467,13 @@ Seed 42와 `FixedV1`의 기준 해시는 다음과 같다. SQLite와 LiteDB의 �
 
 ## 16.5 Unity 배치 검증
 
-Unity `6000.3.14f1`에서 V1 생성물을 제외한 격리 프로젝트를 사용한다. Phase 3.2는 Seed 42의 S100 C1~C3 × FixedV1/WeightedV1 여섯 요청을 네 조합으로 발행·재개방해 Canonical 해시와 논리 건수를 대조했다. LiteDB Relational 헤더의 추가 스칼라·중첩 문서와 필수 필드를 문서·배열로 바꾼 파일이 재개방에서 거부되는지도 확인했다. Phase 3.1 회귀는 기존 세 조합의 S100과 SQLite Document의 실수 언더플로를, Phase 3 회귀는 기존 두 조합의 S100 파일 12개와 S10K/C2/FixedV1을 검증한다. S100K 부하와 전체 144개 검증은 Phase 3.7 범위다. 아래 수치는 배치 검증 결과다.
+Unity `6000.3.14f1`에서 V1 생성물을 제외한 격리 프로젝트로 배치 검증을 실행했다. Phase 3.3은 C1~C3 수동 fixture와 Seed 42의 S100 C1~C3 × FixedV1/WeightedV1 여섯 요청에서 Sparse 메모리 왕복의 Canonical 해시와 모델별 건수를 대조했다. 기본 모델 이름의 변경 시도가 차단되고 Relational Mapper의 테이블 순서, 열 이름·순서, INSERT·SELECT 문이 그대로인지 검증했다.
+
+Phase 3.2는 같은 S100 여섯 요청을 네 조합으로 발행·재개방해 Canonical 해시와 논리 건수를 대조했다. LiteDB Relational 헤더의 추가 스칼라·중첩 문서와 필수 필드를 문서·배열로 바꾼 파일이 재개방에서 거부되는지도 확인했다. Phase 3.1 회귀는 기존 세 조합의 S100과 SQLite Document의 실수 언더플로를, Phase 3 회귀는 기존 두 조합의 S100 파일 12개와 S10K/C2/FixedV1을 검증한다. S100K 부하와 전체 144개 검증은 Phase 3.7 범위다.
 
 | 배치 진입점 | 통과 | 실패 | 종료 코드 |
 | - | -: | -: | -: |
+| `ResearchDataPhase33Validation.RunPhase33` | 105 | 0 | 0 |
 | `ResearchDataPhase32Validation.RunPhase32` | 147 | 0 | 0 |
 | `ResearchDataPhase31Validation.RunPhase31` | 156 | 0 | 0 |
 | `ResearchDataPhase3Validation.RunPhase3` | 257 | 0 | 0 |
@@ -1474,6 +1481,7 @@ Unity `6000.3.14f1`에서 V1 생성물을 제외한 격리 프로젝트를 사�
 | `ResearchDataValidation.RunPhase1` | 133 | 0 | 0 |
 
 ```text
+Unity -batchmode -nographics -projectPath "<임시 프로젝트>" -executeMethod ResearchDataPhase33Validation.RunPhase33 -logFile "<Phase 3.3 로그>"
 Unity -batchmode -nographics -projectPath "<임시 프로젝트>" -executeMethod ResearchDataPhase32Validation.RunPhase32 -logFile "<Phase 3.2 로그>"
 Unity -batchmode -nographics -projectPath "<임시 프로젝트>" -executeMethod ResearchDataPhase31Validation.RunPhase31 -logFile "<Phase 3.1 로그>"
 Unity -batchmode -nographics -projectPath "<임시 프로젝트>" -executeMethod ResearchDataPhase3Validation.RunPhase3 -logFile "<Phase 3 로그>"
@@ -1561,17 +1569,17 @@ Seed 42의 S100/`FixedV1`에서 확인한 물리 합계는 다음과 같다. SQL
 | 현재 경로 | 역할 |
 | - | - |
 | `Assets/01.Scripts/Data/Canonical/` | Master·Runtime 모델, CanonicalDataSet, 상태 불변 조건, 상태 해시 |
-| `Assets/01.Scripts/Data/Mapping/` | RelationalMapper, DocumentMapper, SqliteDocumentMapper, LiteDbRelationalMapper와 역변환 |
+| `Assets/01.Scripts/Data/Mapping/` | RelationalMapper, DocumentMapper, SqliteDocumentMapper, LiteDbRelationalMapper, SparseMapper와 역변환 |
 | `Assets/01.Scripts/Builder/` | CanonicalDataSpec, CanonicalDataGenerator, DatasetManifest, V2DatasetBuilder |
 | `Assets/01.Scripts/Builder/FormatBuilder/` | SQLite·LiteDB Relational/Document Builder 및 기존 V1 포맷 Builder |
-| `Assets/01.Scripts/Editor/` | §16.5의 Phase 1·2·3·3.1·3.2 배치 검증 |
+| `Assets/01.Scripts/Editor/` | §16.5의 Phase 1·2·3·3.1·3.2·3.3 배치 검증 |
 | `Assets/01.Scripts/Query/`, `Assets/01.Scripts/Bulk Loading/` | 기존 A안의 조회·로드·측정 |
 
-Phase 3.3~3.7에서 기존 Mapper 및 Format Builder를 확장하고 SparseMapper와 검증 경로를 추가한다. 이후 Workload와 B/C 런타임 세션, 벤치마크를 새 파일로 추가한다. 기존 구조와 호출 경계를 재사용하고 Unity의 `.meta` 및 GUID 참조를 보존한다.
+Phase 3.4~3.7에서 SparseMapper를 재사용해 Format Builder와 파일 검증 경로를 확장한다. 이후 Workload와 B/C 런타임 세션, 벤치마크를 새 파일로 추가한다. 기존 구조와 호출 경계를 재사용하고 Unity의 `.meta` 및 GUID 참조를 보존한다.
 
 # 19. 단계별 구현 계획
 
-## Phase 0~3.2 — 완료한 데이터 기반
+## Phase 0~3.3 — 완료한 데이터 기반
 
 | Phase | 확정 내용 |
 | - | - |
@@ -1581,14 +1589,14 @@ Phase 3.3~3.7에서 기존 Mapper 및 Format Builder를 확장하고 SparseMappe
 | 3 | SQLite Relational·LiteDB Document 저장과 실제 파일 재개방을 구현했다. Manifest 요청, 논리·물리 건수 및 상태 해시를 대조하며 SQLite 물리 제약도 검증한다. |
 | 3.1 | SQLite Document 저장과 재개방, SQLite JSON 경로 조회, 실수 언더플로 거부를 구현했다. S100 여섯 요청에서 세 저장 조합의 Canonical 해시와 논리 건수를 대조한다. |
 | 3.2 | LiteDB Relational 저장과 재개방을 구현했다. 모델별 컬렉션, 단일·복합 키, 참조 무결성 및 헤더의 필드 집합·BSON 타입을 검증한다. S100 여섯 요청에서 네 저장 조합의 Canonical 해시와 논리 건수를 대조한다. |
+| 3.3 | Sparse 메모리 매핑을 구현했다. 필수·가변 속성과 타입을 보존하고, 누락과 0·`false`를 구분하며 활성 `null`을 거부한다. S100 여섯 요청의 Canonical 왕복과 관계형 스키마 격리를 검증한다. |
 
 완료된 단계의 배치 진입점은 §16.5에 있다. 기존 검증 결과는 보존하며 다음 확장 단계의 성공으로 간주하지 않는다.
 
-## Phase 3.3~3.7 — 공통 데이터셋 완성 (P0, 미착수 계획)
+## Phase 3.4~3.7 — 공통 데이터셋 완성 (P0, 미착수 계획)
 
 | Phase | 작업 | 완료 기준 |
 | - | - | - |
-| 3.3 | Sparse Mapper | 타입 보존, 필수/가변 속성 구분, 누락과 null/0/false 구분, Canonical 왕복 |
 | 3.4 | SQLite Sparse | Typed EAV 저장 및 재개방, 키·타입 제약 검증 |
 | 3.5 | LiteDB Sparse | 동적 필드 저장 및 재개방, BSON 타입 및 참조 검증 |
 | 3.6 | 데이터셋 생성 도구 확장 | §17.3.1의 144개 조합 선택·생성·검증 가능, 취소 및 충돌 보호 |
@@ -1599,7 +1607,7 @@ Phase 3.3~3.7에서 기존 Mapper 및 Format Builder를 확장하고 SparseMappe
 - Seed 42로 S100, S1K, S10K, S100K 각각에서 6개 Format × Shape 조합, C1~C3, FixedV1·WeightedV1을 전수 실행한다. Scale당 36개, 총 144개의 실제 DB·Manifest 묶음을 발행하고 재개방 검증한다. 이미 발행한 묶음은 이번 검증에서 §17.3.2의 재사용 조건을 충족하면 포함할 수 있다.
 - 144개 각각에서 Manifest 요청·저장 스키마·크기·물리 건수를 확인하고, 실제 DB를 복원하여 논리 건수·참조 무결성·Canonical State Hash를 원본 Canonical 데이터와 대조한다. 같은 DatasetId를 가진 여섯 조합의 논리 결과는 모두 일치해야 한다.
 - 대규모 조합은 순차 실행할 수 있다. S100K의 저장·재개방 중 최대 메모리와 각 조합의 물리 건수, 파일 크기, 검증 상태를 기록한다. 자원 제약으로 중단하면 실패·미실행 조합을 기록하고 이어서 검증한다.
-- 기존 V1 및 Phase 1~3.2 회귀 테스트, Unity 컴파일, 실패·취소·충돌 보호를 검증한다.
+- 기존 V1 및 Phase 1~3.3 회귀 테스트, Unity 컴파일, 실패·취소·충돌 보호를 검증한다.
 - 소규모 C2 데이터에서 HP 조회·변경, 좌표 갱신, 인벤토리 변경, 복합 트랜잭션 실패 복구의 대표 연산을 여섯 조합에 대해 확인한다. 이는 스키마 적합성 검증이며 B안 성능 벤치마크가 아니다. 원본 발행 파일은 변경하지 않는다.
 - 144개 모두 통과하고 나머지 회귀·대표 연산 검증을 마치면, 결과를 문서화하고 개발자 확인을 거쳐 V2 스키마를 확정한다. 이때 Phase 3.7을 완료하고 Phase 4로 진행한다.
 
@@ -1870,7 +1878,7 @@ AI 개발 에이전트는 기존 프로젝트의 AGENTS.md, CLAUDE.md 및 기타
 
 ## 21.6 후속 작업 인계
 
-Phase 0~3.2에서 검증한 데이터 기반을 사용해 요청된 단계만 진행한다. 다음 구현 계획은 Phase 3.3(Sparse Mapper)이다. Phase 4는 Phase 3.7의 Seed 42 데이터셋 144개 전수 재개방 검증 및 완료 게이트를 통과하고 개발자 확인을 받은 뒤 시작한다. 런타임 세션은 §9의 지원 조합, §16의 정합성 검증, §17의 V2 파일 및 Manifest 계약을 기준으로 연결한다. V1과 기존 A안의 경로는 §2.3에 따라 보존한다.
+Phase 0~3.3에서 검증한 데이터 기반을 사용해 요청된 단계만 진행한다. 다음 구현 계획은 Phase 3.4(SQLite Sparse)다. Phase 4는 Phase 3.7의 Seed 42 데이터셋 144개 전수 재개방 검증 및 완료 게이트를 통과하고 개발자 확인을 받은 뒤 시작한다. 런타임 세션은 §9의 지원 조합, §16의 정합성 검증, §17의 V2 파일 및 Manifest 계약을 기준으로 연결한다. V1과 기존 A안의 경로는 §2.3에 따라 보존한다.
 
 ---
 
@@ -1890,4 +1898,4 @@ Phase 0~3.2에서 검증한 데이터 기반을 사용해 요청된 단계만 �
 
 # 설계 검증 상태
 
-이 문서는 Phase 0~3.2의 구현 계약과 Phase 3.3~3.7 및 Phase 4~8 계획을 기록한다. Unity Editor의 데이터 배치 결과와 실행 범위는 §16.5에 있다. 워크로드 비율, 기본 측정 횟수, 프레임 예산은 후속 벤치마크의 설정과 목표다.
+이 문서는 Phase 0~3.3의 구현 계약과 Phase 3.4~3.7 및 Phase 4~8 계획을 기록한다. Unity Editor의 데이터 배치 결과와 실행 범위는 §16.5에 있다. 워크로드 비율, 기본 측정 횟수, 프레임 예산은 후속 벤치마크의 설정과 목표다.
