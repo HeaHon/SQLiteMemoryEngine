@@ -58,6 +58,26 @@ namespace SQLiteMemoryEngine.ResearchData.Storage
 
         static Kind KindOf(string column) => ColumnKinds.TryGetValue(column, out var k) ? k : Kind.I32;
 
+        /// <summary>
+        /// SQLite INTEGER 저장 값(long)을 기본 행 계약 타입으로 되돌린다 (Phase 3.4 SQLite Sparse 읽기).
+        /// current_tick → long, is_alive → bool (0/1만), 그 밖의 정수 열 → int (Int32 범위만). INTEGER가 아닌 열이면 거부한다.
+        /// </summary>
+        internal static object FromSqliteInteger(string column, long value, string ctx)
+        {
+            switch (KindOf(column))
+            {
+                case Kind.I64: return value;
+                case Kind.Bool:
+                    if (value != 0 && value != 1) throw new FormatException($"{ctx}: Boolean 열 값 {value} (0/1이어야 함)");
+                    return value == 1;
+                case Kind.I32:
+                    if (value < int.MinValue || value > int.MaxValue) throw new FormatException($"{ctx}: Int32 범위 밖 {value}");
+                    return (int)value;
+                default:
+                    throw new FormatException($"{ctx}: {KindOf(column)} 열에 INTEGER 값");
+            }
+        }
+
         // 컬럼 순서를 재사용하되 RelationalMapper의 스키마 배열과 참조를 공유하지 않는다.
         static readonly RelationalTable[] BaseTables = RelationalMapper.DataTables
             .Where(table => table.Name != AttributeTable)

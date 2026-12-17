@@ -166,6 +166,7 @@ namespace SQLiteMemoryEngine.ResearchData.Storage
             if (format == V2StorageFormat.SQLite && shape == DataShape.Document) return new SqliteDocumentV2FormatBuilder();
             if (format == V2StorageFormat.LiteDB && shape == DataShape.Document) return new LiteDbV2FormatBuilder();
             if (format == V2StorageFormat.LiteDB && shape == DataShape.Relational) return new LiteDbRelationalV2FormatBuilder();
+            if (format == V2StorageFormat.SQLite && shape == DataShape.Sparse) return new SqliteSparseV2FormatBuilder();
             return null;
         }
 

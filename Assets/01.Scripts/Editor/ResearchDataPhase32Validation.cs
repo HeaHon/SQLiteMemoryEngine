@@ -170,8 +170,9 @@ public static class ResearchDataPhase32Validation
         log.AppendLine("[Phase3.2] 1. 지원 조합·Editor 선택");
         Check("지원 조합 4개 (SQLite/LiteDB × Relational/Document)",
             V2DatasetBuilder.IsSupported(Lite, Rel) && V2DatasetBuilder.IsSupported(Lite, Doc) && V2DatasetBuilder.IsSupported(Sql, Rel) && V2DatasetBuilder.IsSupported(Sql, Doc));
+        Check("SQLite × Sparse 지원 (Phase 3.4)", V2DatasetBuilder.IsSupported(Sql, DataShape.Sparse));
         var res = CanonicalDataGenerator.Generate(Spec(DataScale.S100, C1));
-        foreach (var f in new[] { Sql, Lite })
+        foreach (var f in new[] { Lite })
         {
             string root = NewRoot("unsup");
             Check($"{f} × Sparse Unsupported", !V2DatasetBuilder.IsSupported(f, DataShape.Sparse));
@@ -185,8 +186,8 @@ public static class ResearchDataPhase32Validation
             V2DBGenerator.SelectedStores(V2DBGenerator.Formats.SQLite, V2DBGenerator.Shapes.Relational).SequenceEqual(new[] { (Sql, Rel) }) &&
             V2DBGenerator.SelectedStores(V2DBGenerator.Formats.SQLite, V2DBGenerator.Shapes.Document).SequenceEqual(new[] { (Sql, Doc) }) &&
             V2DBGenerator.SelectedStores(V2DBGenerator.Formats.LiteDB, V2DBGenerator.Shapes.Document).SequenceEqual(new[] { (Lite, Doc) }));
-        Check("Editor: 전체 선택 → 4개, LiteDB 전체 → 2개",
-            V2DBGenerator.SelectedStores(V2DBGenerator.Formats.All, V2DBGenerator.Shapes.All).Length == 4 &&
+        Check("Editor: 전체 선택 → 5개 (Phase 3.4), LiteDB 전체 → 2개",
+            V2DBGenerator.SelectedStores(V2DBGenerator.Formats.All, V2DBGenerator.Shapes.All).Length == 5 &&
             V2DBGenerator.SelectedStores(V2DBGenerator.Formats.LiteDB, V2DBGenerator.Shapes.All).Length == 2);
     }
 

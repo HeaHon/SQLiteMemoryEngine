@@ -56,7 +56,7 @@ namespace SQLiteMemoryEngine.ResearchData.Storage
             }
         }
 
-        internal static void Insert(SQLiteConnection db, RelationalTable table, IEnumerable<object[]> rows, CancellationToken ct, Action onBatch)
+        internal static void Insert(SQLiteConnection db, RelationalTable table, IEnumerable<object[]> rows, CancellationToken ct, Action onBatch, bool exactText = false)
         {
             var handle = db.Handle;
             Check(db, raw.sqlite3_prepare_v2(handle, table.InsertSql, out sqlite3_stmt stmt), $"prepare {table.Name}");
@@ -66,7 +66,7 @@ namespace SQLiteMemoryEngine.ResearchData.Storage
                 foreach (var row in rows)
                 {
                     if (row.Length != table.Columns.Length) throw new InvalidOperationException($"{table.Name}: 행 값 {row.Length}개 ≠ 컬럼 {table.Columns.Length}개");
-                    for (int i = 0; i < row.Length; i++) Bind(db, stmt, i + 1, row[i], table, i);
+                    for (int i = 0; i < row.Length; i++) Bind(db, stmt, i + 1, row[i], table, i, exactText);
                     int rc = raw.sqlite3_step(stmt);
                     if (rc != raw.SQLITE_DONE)
                         throw new InvalidOperationException($"{table.Name} 삽입 실패 (rc={rc}, ext={raw.sqlite3_extended_errcode(handle)}): {raw.sqlite3_errmsg(handle).utf8_to_string()}");
@@ -87,7 +87,7 @@ namespace SQLiteMemoryEngine.ResearchData.Storage
             }
         }
 
-        static void Bind(SQLiteConnection db, sqlite3_stmt stmt, int index, object value, RelationalTable table, int column)
+        static void Bind(SQLiteConnection db, sqlite3_stmt stmt, int index, object value, RelationalTable table, int column, bool exactText)
         {
             int rc;
             switch (value)
@@ -97,6 +97,8 @@ namespace SQLiteMemoryEngine.ResearchData.Storage
                 case long v: rc = raw.sqlite3_bind_int64(stmt, index, v); break;
                 case bool v: rc = raw.sqlite3_bind_int64(stmt, index, v ? 1 : 0); break;
                 case double v: rc = raw.sqlite3_bind_double(stmt, index, v); break;
+                // exactText: UTF-8 바이트 길이를 넘겨 내장 U+0000에서 잘리지 않게 한다. 빈 span은 NULL 포인터가 되므로 빈 문자열은 기존 경로로 묶는다.
+                case string v when exactText && v.Length > 0: rc = raw.sqlite3_bind_text(stmt, index, new ReadOnlySpan<byte>(StrictUtf8.GetBytes(v))); break;
                 case string v: rc = raw.sqlite3_bind_text(stmt, index, v); break;
                 case byte[] v: rc = raw.sqlite3_bind_blob(stmt, index, v); break;
                 default: throw new InvalidOperationException($"{table.Name}.{table.Columns[column]}: 지원하지 않는 값 타입 {value.GetType().Name}");
@@ -222,7 +224,7 @@ namespace SQLiteMemoryEngine.ResearchData.Storage
         };
 
         /// <summary>SQLite 저장 클래스 그대로 읽는다: INTEGER→long, REAL→double, TEXT→string, BLOB→byte[], NULL→null.</summary>
-        internal static List<object[]> Query(SQLiteConnection db, string sql, string parameter = null)
+        internal static List<object[]> Query(SQLiteConnection db, string sql, string parameter = null, bool exactText = false)
         {
             var handle = db.Handle;
             Check(db, raw.sqlite3_prepare_v2(handle, sql, out sqlite3_stmt stmt), "prepare query");
@@ -241,7 +243,7 @@ namespace SQLiteMemoryEngine.ResearchData.Storage
                         {
                             case raw.SQLITE_INTEGER: row[i] = raw.sqlite3_column_int64(stmt, i); break;
                             case raw.SQLITE_FLOAT: row[i] = raw.sqlite3_column_double(stmt, i); break;
-                            case raw.SQLITE_TEXT: row[i] = raw.sqlite3_column_text(stmt, i).utf8_to_string(); break;
+                            case raw.SQLITE_TEXT: row[i] = exactText ? DecodeText(raw.sqlite3_column_blob(stmt, i).ToArray(), sql, i) : raw.sqlite3_column_text(stmt, i).utf8_to_string(); break;
                             case raw.SQLITE_BLOB: row[i] = raw.sqlite3_column_blob(stmt, i).ToArray(); break;
                             default: row[i] = null; break;
                         }
@@ -255,6 +257,15 @@ namespace SQLiteMemoryEngine.ResearchData.Storage
                 raw.sqlite3_finalize(stmt);
             }
             return result;
+        }
+
+        static readonly System.Text.UTF8Encoding StrictUtf8 = new System.Text.UTF8Encoding(false, true);
+
+        /// <summary>TEXT 값을 길이 그대로 엄격한 UTF-8로 해석한다 (잘못된 바이트를 U+FFFD로 바꾸지 않음).</summary>
+        static string DecodeText(byte[] utf8, string sql, int column)
+        {
+            try { return StrictUtf8.GetString(utf8); }
+            catch (System.Text.DecoderFallbackException ex) { throw new FormatException($"TEXT 열 {column}이 올바른 UTF-8이 아님 — {sql}", ex); }
         }
 
         internal static DataComplexity ParseComplexity(string name)
