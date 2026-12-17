@@ -21,6 +21,7 @@ public sealed class V2DBGenerator : EditorWindow
     {
         (Formats.SQLite, V2StorageFormat.SQLite, Shapes.Relational, DataShape.Relational),
         (Formats.SQLite, V2StorageFormat.SQLite, Shapes.Document, DataShape.Document),
+        (Formats.LiteDB, V2StorageFormat.LiteDB, Shapes.Relational, DataShape.Relational),
         (Formats.LiteDB, V2StorageFormat.LiteDB, Shapes.Document, DataShape.Document),
     };
 
@@ -99,7 +100,7 @@ public sealed class V2DBGenerator : EditorWindow
         EditorGUILayout.Space(8);
         string storeNames = string.Join(", ", stores.Select(store => $"{store.Format} × {store.Shape}"));
         string selection = stores.Length > 0 ? $"선택한 저장 조합: {storeNames}" : "선택한 포맷과 Shape에 지원되는 저장 조합이 없습니다.";
-        EditorGUILayout.HelpBox($"{selection}\n지원 조합: SQLite × Relational, SQLite × Document, LiteDB × Document\n"
+        EditorGUILayout.HelpBox($"{selection}\n지원 조합: SQLite × Relational, SQLite × Document, LiteDB × Relational, LiteDB × Document\n"
             + $"생성 대상: {total}개 (Scale {scales.Length} × Complexity {complexities.Length} × 저장 조합 {stores.Length})\n"
             + $"출력 경로: Assets/StreamingAssets/{V2DatasetPath.RootFolderName}", total > 0 ? MessageType.Info : MessageType.Warning);
 

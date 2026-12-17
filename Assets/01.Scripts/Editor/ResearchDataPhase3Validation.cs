@@ -177,9 +177,10 @@ public static class ResearchDataPhase3Validation
         Check("SQLite × Relational 지원", V2DatasetBuilder.IsSupported(Sql, DataShape.Relational));
         Check("LiteDB × Document 지원", V2DatasetBuilder.IsSupported(Lite, DataShape.Document));
         Check("SQLite × Document 지원 (Phase 3.1)", V2DatasetBuilder.IsSupported(Sql, DataShape.Document));
+        Check("LiteDB × Relational 지원 (Phase 3.2)", V2DatasetBuilder.IsSupported(Lite, DataShape.Relational));
 
         var res = CanonicalDataGenerator.Generate(Spec(DataScale.S100, C1));
-        foreach (var (f, s) in new[] { (Sql, DataShape.Sparse), (Lite, DataShape.Relational), (Lite, DataShape.Sparse) })
+        foreach (var (f, s) in new[] { (Sql, DataShape.Sparse), (Lite, DataShape.Sparse) })
         {
             Check($"{f} × {s} Unsupported", !V2DatasetBuilder.IsSupported(f, s));
             string root = NewRoot("unsupported");
