@@ -172,13 +172,7 @@ public static class ResearchDataPhase32Validation
             V2DatasetBuilder.IsSupported(Lite, Rel) && V2DatasetBuilder.IsSupported(Lite, Doc) && V2DatasetBuilder.IsSupported(Sql, Rel) && V2DatasetBuilder.IsSupported(Sql, Doc));
         Check("SQLite × Sparse 지원 (Phase 3.4)", V2DatasetBuilder.IsSupported(Sql, DataShape.Sparse));
         var res = CanonicalDataGenerator.Generate(Spec(DataScale.S100, C1));
-        foreach (var f in new[] { Lite })
-        {
-            string root = NewRoot("unsup");
-            Check($"{f} × Sparse Unsupported", !V2DatasetBuilder.IsSupported(f, DataShape.Sparse));
-            ExpectStage($"{f} × Sparse 빌드 → Unsupported (쓰기 전)", V2BuildStage.Unsupported, () => V2DatasetBuilder.Build(res, Spec(DataScale.S100, C1), f, DataShape.Sparse, root));
-            Check($"{f} × Sparse 출력 없음", !Directory.Exists(Path.Combine(root, V2DatasetPath.RootFolderName)));
-        }
+        Check("LiteDB × Sparse 지원 (Phase 3.5)", V2DatasetBuilder.IsSupported(Lite, DataShape.Sparse));
 
         var picked = V2DBGenerator.SelectedStores(V2DBGenerator.Formats.LiteDB, V2DBGenerator.Shapes.Relational);
         Check("Editor: LiteDB + Relational → (LiteDB, Relational) 한 조합", picked.Length == 1 && picked[0] == (Lite, Rel), string.Join(", ", picked));
@@ -186,9 +180,9 @@ public static class ResearchDataPhase32Validation
             V2DBGenerator.SelectedStores(V2DBGenerator.Formats.SQLite, V2DBGenerator.Shapes.Relational).SequenceEqual(new[] { (Sql, Rel) }) &&
             V2DBGenerator.SelectedStores(V2DBGenerator.Formats.SQLite, V2DBGenerator.Shapes.Document).SequenceEqual(new[] { (Sql, Doc) }) &&
             V2DBGenerator.SelectedStores(V2DBGenerator.Formats.LiteDB, V2DBGenerator.Shapes.Document).SequenceEqual(new[] { (Lite, Doc) }));
-        Check("Editor: 전체 선택 → 5개 (Phase 3.4), LiteDB 전체 → 2개",
-            V2DBGenerator.SelectedStores(V2DBGenerator.Formats.All, V2DBGenerator.Shapes.All).Length == 5 &&
-            V2DBGenerator.SelectedStores(V2DBGenerator.Formats.LiteDB, V2DBGenerator.Shapes.All).Length == 2);
+        Check("Editor: 전체 선택 → 6개 (Phase 3.5), LiteDB 전체 → 3개 (Phase 3.5)",
+            V2DBGenerator.SelectedStores(V2DBGenerator.Formats.All, V2DBGenerator.Shapes.All).Length == 6 &&
+            V2DBGenerator.SelectedStores(V2DBGenerator.Formats.LiteDB, V2DBGenerator.Shapes.All).Length == 3);
     }
 
     // ---------------- 2. S100 매트릭스 ----------------

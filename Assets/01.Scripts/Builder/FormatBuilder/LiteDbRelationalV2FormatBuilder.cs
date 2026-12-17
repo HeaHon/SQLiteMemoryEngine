@@ -26,28 +26,35 @@ namespace SQLiteMemoryEngine.ResearchData.Storage
             if (File.Exists(dbPath)) throw new IOException($"기존 파일을 덮어쓰지 않음: {dbPath}");
 
             // 타입·키 변환을 먼저 끝내 표현할 수 없는 값은 파일을 만들기 전에 거부한다.
-            var docs = LiteDbRelationalMapper.Tables.ToDictionary(t => t.Name, t => LiteDbRelationalMapper.ToDocuments(data, t), StringComparer.Ordinal);
+            var docs = LiteDbRelationalMapper.Tables.Select(t => (t.Name, LiteDbRelationalMapper.ToDocuments(data, t))).ToList();
+            WriteCollections(header, docs, dbPath, ct, onBatch);
+        }
 
+        /// <summary>
+        /// Direct 연결·단일 트랜잭션에서 헤더와 컬렉션을 순서대로 명시적 _id Insert하고 커밋·체크포인트한다 (LiteDB Relational·Sparse 공용).
+        /// 빈 컬렉션은 만들지 않는다. 장비 컬렉션은 삽입 전에 uq_instance_id 유니크 인덱스를 만든다.
+        /// </summary>
+        internal static void WriteCollections(V2ArtifactHeader header, IEnumerable<(string Name, List<BsonDocument> Docs)> collections, string dbPath, CancellationToken ct, Action onBatch)
+        {
             using (var db = new LiteDatabase(new ConnectionString { Filename = dbPath, Connection = ConnectionType.Direct }))
             {
                 if (!db.BeginTrans()) throw new InvalidOperationException("LiteDB 트랜잭션 시작 실패");
                 try
                 {
                     db.GetCollection(DocumentMapper.ArtifactMetaCollection).Insert(DocumentMapper.HeaderDocument(header));
-                    foreach (var table in LiteDbRelationalMapper.Tables)
+                    foreach (var (name, list) in collections)
                     {
-                        var list = docs[table.Name];
                         if (list.Count == 0) continue;
-                        var coll = db.GetCollection(table.Name);
+                        var coll = db.GetCollection(name);
                         // SQLite UNIQUE(instance_id)와 같은 유일성. 삽입 전에 만들어 중복 장착을 삽입 시점에 거부한다.
-                        if (table.Name == LiteDbRelationalMapper.EquipmentCollection &&
+                        if (name == LiteDbRelationalMapper.EquipmentCollection &&
                             !coll.EnsureIndex(LiteDbRelationalMapper.EquipmentIndexName, LiteDbRelationalMapper.EquipmentIndexExpression, unique: true))
-                            throw new InvalidOperationException($"{table.Name}: 유니크 인덱스 {LiteDbRelationalMapper.EquipmentIndexName} 생성 실패");
+                            throw new InvalidOperationException($"{name}: 유니크 인덱스 {LiteDbRelationalMapper.EquipmentIndexName} 생성 실패");
                         // 명시적 _id + Insert만 쓴다 (중복 키는 예외, Upsert·자동 ID 없음).
                         for (int i = 0; i < list.Count; i += BatchSize)
                         {
                             int inserted = coll.Insert(list.Skip(i).Take(BatchSize));
-                            if (inserted != Math.Min(BatchSize, list.Count - i)) throw new InvalidOperationException($"{table.Name}: 삽입 건수 불일치 ({inserted})");
+                            if (inserted != Math.Min(BatchSize, list.Count - i)) throw new InvalidOperationException($"{name}: 삽입 건수 불일치 ({inserted})");
                             ct.ThrowIfCancellationRequested();
                             onBatch?.Invoke();
                         }
@@ -98,7 +105,7 @@ namespace SQLiteMemoryEngine.ResearchData.Storage
             }
         }
 
-        static V2ArtifactHeader ReadHeader(IReadOnlyList<BsonDocument> documents)
+        internal static V2ArtifactHeader ReadHeader(IReadOnlyList<BsonDocument> documents)
         {
             var header = DocumentMapper.HeaderFromDocuments(documents);
             var unexpectedFields = documents[0].Keys.Except(DocumentMapper.HeaderDocument(header).Keys, StringComparer.Ordinal).ToArray();
@@ -108,7 +115,7 @@ namespace SQLiteMemoryEngine.ResearchData.Storage
         }
 
         /// <summary>$indexes 메타데이터: 각 컬렉션은 _id 인덱스만, 장비 문서가 있으면 instance_id 유니크 인덱스가 정확히 하나 있어야 한다.</summary>
-        static void VerifyIndexes(LiteDatabase db, HashSet<string> existing, Dictionary<string, long> counts)
+        internal static void VerifyIndexes(LiteDatabase db, HashSet<string> existing, Dictionary<string, long> counts)
         {
             var indexes = db.GetCollection("$indexes").FindAll().ToList();
             foreach (var name in existing)

@@ -60,11 +60,14 @@ namespace SQLiteMemoryEngine.ResearchData.Storage
         // ---------------- 행 → BSON ----------------
 
         /// <summary>Canonical 상태의 한 테이블을 평면 BSON 문서 목록으로 바꾼다. 타입 계약 밖 값·고립 surrogate는 예외.</summary>
-        public static List<BsonDocument> ToDocuments(CanonicalDataSet data, RelationalTable table)
+        public static List<BsonDocument> ToDocuments(CanonicalDataSet data, RelationalTable table) =>
+            DocumentsFromRows(table, RelationalMapper.ToRows(data, table));
+
+        internal static List<BsonDocument> DocumentsFromRows(RelationalTable table, IEnumerable<object[]> rows)
         {
             var keys = KeyIndexes(table);
             var docs = new List<BsonDocument>();
-            foreach (var row in RelationalMapper.ToRows(data, table))
+            foreach (var row in rows)
             {
                 if (row.Length != table.Columns.Length) throw new InvalidOperationException($"{table.Name}: 행 값 {row.Length}개 ≠ 컬럼 {table.Columns.Length}개");
                 var doc = new BsonDocument();

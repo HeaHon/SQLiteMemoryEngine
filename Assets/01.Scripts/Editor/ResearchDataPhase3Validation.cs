@@ -181,14 +181,7 @@ public static class ResearchDataPhase3Validation
         Check("SQLite × Sparse 지원 (Phase 3.4)", V2DatasetBuilder.IsSupported(Sql, DataShape.Sparse));
 
         var res = CanonicalDataGenerator.Generate(Spec(DataScale.S100, C1));
-        foreach (var (f, s) in new[] { (Lite, DataShape.Sparse) })
-        {
-            Check($"{f} × {s} Unsupported", !V2DatasetBuilder.IsSupported(f, s));
-            string root = NewRoot("unsupported");
-            ExpectStage($"{f} × {s} 빌드 → Unsupported (쓰기 전)", V2BuildStage.Unsupported,
-                () => V2DatasetBuilder.Build(res, Spec(DataScale.S100, C1), f, s, root));
-            Check($"{f} × {s} 출력 없음", !Directory.Exists(Path.Combine(root, V2DatasetPath.RootFolderName)));
-        }
+        Check("LiteDB × Sparse 지원 (Phase 3.5)", V2DatasetBuilder.IsSupported(Lite, DataShape.Sparse));
 
         string deep = NewRoot("deep");
         for (int i = 0; i < 12; i++) deep = Path.Combine(deep, "long_directory_name");

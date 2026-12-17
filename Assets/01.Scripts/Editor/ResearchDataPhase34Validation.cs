@@ -180,17 +180,13 @@ public static class ResearchDataPhase34Validation
         Check("SQLite × Sparse 지원", V2DatasetBuilder.IsSupported(Sql, Sparse));
         Check("기존 네 조합 계속 지원",
             V2DatasetBuilder.IsSupported(Sql, Rel) && V2DatasetBuilder.IsSupported(Sql, Doc) && V2DatasetBuilder.IsSupported(Lite, Rel) && V2DatasetBuilder.IsSupported(Lite, Doc));
-        Check("LiteDB × Sparse Unsupported", !V2DatasetBuilder.IsSupported(Lite, Sparse));
-        string root = NewRoot("unsup");
-        ExpectStage("LiteDB × Sparse 빌드 → Unsupported (쓰기 전)", V2BuildStage.Unsupported,
-            () => V2DatasetBuilder.Build(CanonicalDataGenerator.Generate(Spec(DataScale.S100, C1)), Spec(DataScale.S100, C1), Lite, Sparse, root));
-        Check("LiteDB × Sparse 출력 없음", !Directory.Exists(Path.Combine(root, V2DatasetPath.RootFolderName)));
+        Check("LiteDB × Sparse 지원 (Phase 3.5)", V2DatasetBuilder.IsSupported(Lite, Sparse));
 
         var picked = V2DBGenerator.SelectedStores(V2DBGenerator.Formats.SQLite, V2DBGenerator.Shapes.Sparse);
         Check("Editor: SQLite + Sparse → (SQLite, Sparse) 한 조합", picked.Length == 1 && picked[0] == (Sql, Sparse), string.Join(", ", picked));
-        Check("Editor: LiteDB + Sparse → 빈 선택", V2DBGenerator.SelectedStores(V2DBGenerator.Formats.LiteDB, V2DBGenerator.Shapes.Sparse).Length == 0);
+        Check("Editor: LiteDB + Sparse → 한 조합 (Phase 3.5)", V2DBGenerator.SelectedStores(V2DBGenerator.Formats.LiteDB, V2DBGenerator.Shapes.Sparse).SequenceEqual(new[] { (Lite, Sparse) }));
         var all = V2DBGenerator.SelectedStores(V2DBGenerator.Formats.All, V2DBGenerator.Shapes.All);
-        Check("Editor: 전체 선택 → 다섯 조합", all.Length == 5 && all.Contains((Sql, Sparse)) && !all.Contains((Lite, Sparse)), string.Join(", ", all));
+        Check("Editor: 전체 선택 → 여섯 조합 (Phase 3.5)", all.Length == 6 && all.Contains((Sql, Sparse)) && all.Contains((Lite, Sparse)), string.Join(", ", all));
         Check("Editor: 기존 네 조합 각각 선택 유지",
             V2DBGenerator.SelectedStores(V2DBGenerator.Formats.SQLite, V2DBGenerator.Shapes.Relational).SequenceEqual(new[] { (Sql, Rel) }) &&
             V2DBGenerator.SelectedStores(V2DBGenerator.Formats.SQLite, V2DBGenerator.Shapes.Document).SequenceEqual(new[] { (Sql, Doc) }) &&

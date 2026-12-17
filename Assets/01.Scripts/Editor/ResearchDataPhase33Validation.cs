@@ -123,10 +123,10 @@ public static class ResearchDataPhase33Validation
 
     static void RunScope()
     {
-        log.AppendLine("[Phase3.3] 1. 범위 (Phase 3.4 이후 SQLite × Sparse만 지원)");
-        Check("SQLite × Sparse 지원 (Phase 3.4)·LiteDB × Sparse Unsupported 유지",
-            V2DatasetBuilder.IsSupported(V2StorageFormat.SQLite, DataShape.Sparse) && !V2DatasetBuilder.IsSupported(V2StorageFormat.LiteDB, DataShape.Sparse));
-        Check("Editor 전체 선택은 5개 조합 (Phase 3.4)", V2DBGenerator.SelectedStores(V2DBGenerator.Formats.All, V2DBGenerator.Shapes.All).Length == 5);
+        log.AppendLine("[Phase3.3] 1. 범위 (Phase 3.5 이후 SQLite·LiteDB × Sparse 지원)");
+        Check("SQLite × Sparse (Phase 3.4)·LiteDB × Sparse (Phase 3.5) 지원",
+            V2DatasetBuilder.IsSupported(V2StorageFormat.SQLite, DataShape.Sparse) && V2DatasetBuilder.IsSupported(V2StorageFormat.LiteDB, DataShape.Sparse));
+        Check("Editor 전체 선택은 6개 조합 (Phase 3.5)", V2DBGenerator.SelectedStores(V2DBGenerator.Formats.All, V2DBGenerator.Shapes.All).Length == 6);
         var relationalTables = RelationalMapper.DataTables.ToArray();
         var expectedNames = relationalTables.Where(table => table.Name != SparseMapper.AttributeTable).Select(table => table.Name).ToArray();
         var columnsBefore = relationalTables.Select(table => table.Columns.ToArray()).ToArray();
