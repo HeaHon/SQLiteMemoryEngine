@@ -163,6 +163,7 @@ namespace SQLiteMemoryEngine.ResearchData.Storage
         static IV2FormatBuilder CreateBuilder(V2StorageFormat format, DataShape shape)
         {
             if (format == V2StorageFormat.SQLite && shape == DataShape.Relational) return new SqliteV2FormatBuilder();
+            if (format == V2StorageFormat.SQLite && shape == DataShape.Document) return new SqliteDocumentV2FormatBuilder();
             if (format == V2StorageFormat.LiteDB && shape == DataShape.Document) return new LiteDbV2FormatBuilder();
             return null;
         }

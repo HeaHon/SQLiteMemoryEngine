@@ -176,9 +176,10 @@ public static class ResearchDataPhase3Validation
         log.AppendLine("[Phase3] 1. 지원 조합");
         Check("SQLite × Relational 지원", V2DatasetBuilder.IsSupported(Sql, DataShape.Relational));
         Check("LiteDB × Document 지원", V2DatasetBuilder.IsSupported(Lite, DataShape.Document));
+        Check("SQLite × Document 지원 (Phase 3.1)", V2DatasetBuilder.IsSupported(Sql, DataShape.Document));
 
         var res = CanonicalDataGenerator.Generate(Spec(DataScale.S100, C1));
-        foreach (var (f, s) in new[] { (Sql, DataShape.Document), (Sql, DataShape.Sparse), (Lite, DataShape.Relational), (Lite, DataShape.Sparse) })
+        foreach (var (f, s) in new[] { (Sql, DataShape.Sparse), (Lite, DataShape.Relational), (Lite, DataShape.Sparse) })
         {
             Check($"{f} × {s} Unsupported", !V2DatasetBuilder.IsSupported(f, s));
             string root = NewRoot("unsupported");
@@ -317,7 +318,7 @@ public static class ResearchDataPhase3Validation
     // ---------------- 4. 타입·소유권 경계 ----------------
 
     /// <summary>Phase 1 C3 fixture + 경계 값. 비연속 Entity(1, 2, 1000)·Inventory(101~103, 1000) ID.</summary>
-    static CanonicalDataSet BoundaryFixture()
+    internal static CanonicalDataSet BoundaryFixture()
     {
         var ds = ResearchDataValidation.BuildFixture(C3);
         var r = ds.Runtime;
@@ -512,7 +513,7 @@ public static class ResearchDataPhase3Validation
             ExpectStage($"재개방 Manifest {field} 불일치 → Manifest", V2BuildStage.Manifest,
                 () => V2DatasetBuilder.VerifyPublished(d, Sql, DataShape.Relational));
         }
-        ExpectStage("SQLite 아티팩트를 SQLite × Document로 검증 → Unsupported", V2BuildStage.Unsupported, () => V2DatasetBuilder.VerifyPublished(sq.Artifact.Directory, Sql, DataShape.Document));
+        ExpectStage("SQLite Relational 아티팩트를 SQLite × Document로 검증 → Manifest", V2BuildStage.Manifest, () => V2DatasetBuilder.VerifyPublished(sq.Artifact.Directory, Sql, DataShape.Document));
         ExpectStage("SQLite 아티팩트를 LiteDB × Document로 검증 → Manifest", V2BuildStage.Manifest, () => V2DatasetBuilder.VerifyPublished(sq.Artifact.Directory, Lite, DataShape.Document));
         {
             var d = Copy(sq);

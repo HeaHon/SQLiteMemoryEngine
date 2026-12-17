@@ -56,7 +56,7 @@ namespace SQLiteMemoryEngine.ResearchData.Storage
             }
         }
 
-        static void Insert(SQLiteConnection db, RelationalTable table, IEnumerable<object[]> rows, CancellationToken ct, Action onBatch)
+        internal static void Insert(SQLiteConnection db, RelationalTable table, IEnumerable<object[]> rows, CancellationToken ct, Action onBatch)
         {
             var handle = db.Handle;
             Check(db, raw.sqlite3_prepare_v2(handle, table.InsertSql, out sqlite3_stmt stmt), $"prepare {table.Name}");
@@ -222,7 +222,7 @@ namespace SQLiteMemoryEngine.ResearchData.Storage
         };
 
         /// <summary>SQLite 저장 클래스 그대로 읽는다: INTEGER→long, REAL→double, TEXT→string, BLOB→byte[], NULL→null.</summary>
-        static List<object[]> Query(SQLiteConnection db, string sql, string parameter = null)
+        internal static List<object[]> Query(SQLiteConnection db, string sql, string parameter = null)
         {
             var handle = db.Handle;
             Check(db, raw.sqlite3_prepare_v2(handle, sql, out sqlite3_stmt stmt), "prepare query");

@@ -9,7 +9,7 @@
 | 데이터 스키마 버전 | V2 |
 | 연구 우선순위 | B → C → A |
 | 주요 개발 환경 | Unity / C# |
-| 문서 상태 | Phase 0~3 기본 구현·검증 완료. Phase 3.1~3.7 데이터셋 완성 후 Phase 4~8 진행 |
+| 문서 상태 | Phase 0~3.1 구현·검증 완료. Phase 3.2~3.7에서 공통 데이터셋을 완성하고 Seed 42 데이터셋 144개를 검증한 뒤 Phase 4~8 진행 |
 | 검증 환경 | Unity 6000.3.14f1 Editor 배치 |
 | 주요 사용 대상 | 개발자, Codex, Claude Code |
 
@@ -119,7 +119,7 @@ DB 기반 상태 관리 방식이 게임 상태 저장, 복구 및 Undo/Redo에 
 
 ## 2.3 개발 범위 정책
 
-공통 데이터셋의 모든 필수 Format × Shape 조합 구현 및 검증(Phase 3.1~3.7)을 선행한다. 이후 연구 기능은 B → C → A 순서로 진행한다.
+공통 데이터셋의 필수 Format × Shape 여섯 조합을 구현하고, Phase 3.7에서 Seed 42 기준 144개 데이터셋의 실제 생성·재개방 검증을 마친다. 이후 연구 기능은 B → C → A 순서로 진행한다.
 
 C안은 B안의 데이터 모델과 런타임 연산을 재사용한다.
 
@@ -266,7 +266,7 @@ Canonical Game Dataset
 | StateVerifier | 데이터 및 연산 결과 정합성 검증 |
 | BenchmarkLogger | 측정 결과 기록 |
 
-현재는 `CanonicalDataGenerator.Generate(spec)`가 논리 데이터와 초기 Manifest를 함께 반환한다. `V2DatasetBuilder.Build(result, spec, format, shape, outputRoot)`에 같은 결과물을 전달해 현재 지원하는 두 저장 형태를 만든다. Phase 3.1~3.5에서 여섯 조합으로 확장한다. 발행 이후에는 `VerifyPublished(artifactDirectory, format, shape)`로 실제 저장 상태를 확인한다. 생성기에 Shape·Format·WorkloadSeed를 전달할 필요는 없다. [생성기](../Assets/01.Scripts/Builder/CanonicalDataGenerator.cs) · [V2 Builder](../Assets/01.Scripts/Builder/V2DatasetBuilder.cs)
+`CanonicalDataGenerator.Generate(spec)`가 반환한 논리 데이터와 초기 Manifest를 `V2DatasetBuilder.Build(result, spec, format, shape, outputRoot)`에 전달한다. 현재 SQLite Relational, SQLite Document, LiteDB Document 세 조합을 지원하며 Phase 3.2~3.5에서 여섯 조합으로 확장한다. 발행 이후에는 `VerifyPublished(artifactDirectory, format, shape)`로 실제 저장 상태를 확인한다. 생성기에 Shape·Format·WorkloadSeed를 전달할 필요는 없다. [생성기](../Assets/01.Scripts/Builder/CanonicalDataGenerator.cs) · [V2 Builder](../Assets/01.Scripts/Builder/V2DatasetBuilder.cs)
 
 ## 5.3 연구 도메인
 
@@ -730,7 +730,9 @@ Master Data는 독립적인 컬렉션으로 유지한다.
 
 현재 LiteDB는 `v2_entities`의 Entity 문서 한 건에 스탯과 좌표, 인벤토리·장비·상태이상·스킬·퀘스트·관계·파티 멤버십·가변 속성을 저장한다. 관계는 SourceId의 문서에, 파티 멤버십은 해당 Entity 문서에 저장한다. 소유자는 루트 ID에서 복원한다. WorldState와 아티팩트 헤더는 독립 컬렉션의 단일 문서이며 Master 12종도 독립 컬렉션에 저장한다. 읽기 경로는 BSON 타입과 필수 필드·배열을 확인한다. [문서 매핑](../Assets/01.Scripts/Data/Mapping/DocumentMapper.cs) · [LiteDB Builder](../Assets/01.Scripts/Builder/FormatBuilder/LiteDbV2FormatBuilder.cs)
 
-두 저장 형태 모두 `ulong RandomState`를 little-endian 8바이트 BLOB/Binary로 왕복한다. 부호 있는 64비트 정수, 유한 실수, false, null, 빈 문자열과 앞뒤 공백을 보존한다. 매핑과 분포 집계에 실제 키를 사용하여 비연속 Entity·Inventory ID를 처리한다.
+SQLite Document는 같은 문서 필드와 소유권으로 `v2_entities` 및 Master 12개 테이블에서 레코드당 한 행과 `payload TEXT`를 사용한다. `STRICT` 테이블에서 SQL PK와 JSON `_id`를 대조한다. WorldState와 내부 헤더는 별도 단일 행 테이블로 저장한다. 재개방 시 실제 JSON 토큰을 읽어 타입·필수 키·중복 키를 검사하고 Canonical로 복원한다. 0이 아닌 실수가 파싱 과정에서 0으로 반올림되면 재개방을 거부한다. 부호·지수만 다른 실제 0은 Canonical 해시의 0 정규화 규칙을 따른다. [SQLite Document 매핑](../Assets/01.Scripts/Data/Mapping/SqliteDocumentMapper.cs) · [SQLite Document Builder](../Assets/01.Scripts/Builder/FormatBuilder/SqliteDocumentV2FormatBuilder.cs)
+
+지원하는 세 조합은 `ulong RandomState`를 little-endian 8바이트 BLOB/Binary로 왕복한다. 부호 있는 64비트 정수, 유한 실수, false, null, 빈 문자열과 앞뒤 공백을 보존한다. 매핑과 분포 집계에 실제 키를 사용하여 비연속 Entity·Inventory ID를 처리한다.
 
 ## 9.3 Sparse
 
@@ -788,14 +790,16 @@ SQLite는 Relational 형태만 사용하고 LiteDB는 Document 형태만 사용�
 
 지원하지 않는 조합은 Unsupported로 기록한다.
 
-Phase 3의 파일 발행 범위는 다음 두 조합이다. SQLite와 LiteDB가 같은 Canonical 입력을 쓰더라도 두 조합의 처리 시간에는 엔진과 Shape의 효과가 함께 반영된다. 엔진 간 비교와 Shape 간 비교는 공통 조합을 확보한 다음 수행한다.
+Phase 3.1까지 다음 세 조합의 파일 발행을 구현했다. SQLite의 Relational·Document를 비교하면 동일 엔진에서 Shape를 바꿀 수 있고, 두 엔진의 Document를 비교하면 동일 Shape에서 엔진을 바꿀 수 있다. 연구 성능 측정은 Phase 3.7 검증 이후에 수행한다.
 
 | 포맷 | Relational | Document | Sparse |
 | --- | --- | --- | --- |
-| SQLite | 지원 완료 | 미구현 → Phase 3.1 | 미구현 → Phase 3.4 |
+| SQLite | 지원 완료 | 지원 완료 (Phase 3.1) | 미구현 → Phase 3.4 |
 | LiteDB | 미구현 → Phase 3.2 | 지원 완료 | 미구현 → Phase 3.5 |
 
-목표는 여섯 조합 모두 지원하는 것이다. 미구현 상태는 현재 실행 시 Unsupported로 기록하되 영구적인 엔진 제약으로 간주하지 않는다. SQLite Document는 Entity 단위 JSON 문서 저장 및 JSON 경로 접근을, LiteDB Relational은 모델별 독립 컬렉션과 참조 키 기반 관계를 사용한다. LiteDB의 관계 탐색 및 참조 무결성은 실제 지원 기능과 애플리케이션 검증으로 구현하며 SQL JOIN/FK 지원을 가정하지 않는다. Sparse는 SQLite Typed EAV와 LiteDB 동적 필드를 사용하며 모든 논리 모델을 보존한다.
+목표는 여섯 조합 모두 지원하는 것이다. 미구현 조합은 현재 실행 시 Unsupported로 기록한다. LiteDB Relational은 모델별 독립 컬렉션과 참조 키 기반 관계를 사용한다. LiteDB의 관계 탐색 및 참조 무결성은 실제 지원 기능과 애플리케이션 검증으로 구현한다. Sparse는 SQLite Typed EAV와 LiteDB 동적 필드를 사용하며 모든 논리 모델을 보존한다.
+
+Phase 3.7의 필수 V2 데이터셋 범위는 위 SQLite·LiteDB 여섯 조합으로 한정한다. RocksDB는 A안에서 기존 V1 경로를 유지하고, C안에서는 Snapshot/Checkpoint의 별도 비교 후보로 둔다. RocksDB를 V2 비교군에 포함하려면 동일 Canonical 입력과 참조·상태 검증이 가능한 저장 경로를 후속 범위로 확정한다.
 
 # 10. 데이터 규모 및 생성 규칙
 
@@ -1195,7 +1199,7 @@ MutationRate는 한 턴 동안 변경되는 고유 Runtime Entity의 비율로 �
 | C# Deep Copy | 전체 상태 복제 |
 | C# Command Pattern | 역연산 기반 복구 |
 | C# Delta Snapshot | 변경분 기반 복구 |
-| RocksDB Snapshot/Checkpoint | 지원 범위에 따른 별도 비교 |
+| RocksDB Snapshot/Checkpoint | §9.4의 후속 범위에 해당하는 선택 비교 |
 
 SQLite Savepoint는 커밋된 과거 상태의 자동 복구 또는 Redo 기능을 제공하는 것으로 간주하지 않는다.
 
@@ -1282,7 +1286,7 @@ Phase 7에서 A-09의 집계 결과 타입과 빈 결과 의미, A-10의 Master 
 
 - LiteDB
 
-- RocksDB
+- RocksDB는 기존 V1 비교군으로 유지하며 결과를 V2 공통 Master Data 비교와 별도로 기록한다. V2 비교 편입 조건은 §9.4를 따른다.
 
 FlatBuffers, MessagePack, Raw Binary, JSON의 추가 조회 최적화는 후순위로 유지한다.
 
@@ -1433,7 +1437,7 @@ C# Collection의 보조 인덱스도 동일한 기준으로 관리한다.
 
 숫자는 고정 폭 little-endian, Boolean은 1바이트, 문자열은 32비트 UTF-8 바이트 길이와 본문을 사용한다. null 길이는 -1, 빈 문자열 길이는 0이다. 잘못된 UTF-16은 오류로 처리한다. 유한 실수의 IEEE 비트 패턴을 사용하되 `-0/+0`은 정규화한다. 속성별 타입·값, WorldState의 PRNG 상태와 다음 ID를 모두 포함한다. [Canonical 해시 구현](../Assets/01.Scripts/Data/Canonical/CanonicalStateHash.cs)
 
-발행 전에는 쓰기 연결을 닫고 새 읽기 전용 연결에서 실제 행·문서를 읽어 Canonical로 복원한다. 헤더, 상태 불변 조건, 모델별 논리 건수와 물리 건수, 원본 상태 해시를 대조한다. 발행 후에도 DB와 Manifest를 다시 열어 같은 조건과 실제 DB 크기를 검증한다. SQLite 재개방 시 `PRAGMA integrity_check`와 `foreign_key_check`에 더해 작성 DDL 기준의 PK·FK·STRICT를 확인한다. 헤더 버전이나 논리 해시가 같아도 제약이 빠진 스키마는 거부한다.
+발행 전에는 쓰기 연결을 닫고 새 읽기 전용 연결에서 실제 행·문서를 읽어 Canonical로 복원한다. 헤더, 상태 불변 조건, 모델별 논리 건수와 물리 건수, 원본 상태 해시를 대조한다. 발행 후에도 DB와 Manifest를 다시 열어 같은 조건과 실제 DB 크기를 검증한다. SQLite는 `PRAGMA integrity_check`를 수행한다. Relational은 `foreign_key_check`와 PK·FK·STRICT를 대조하고, Document는 작성 DDL의 PK·STRICT·JSON 및 WorldState 제약과 실제 JSON을 확인한다.
 
 Seed 42와 `FixedV1`의 기준 해시는 다음과 같다. SQLite와 LiteDB의 실제 역변환에서 같은 해시를 확인했다.
 
@@ -1455,15 +1459,17 @@ Seed 42와 `FixedV1`의 기준 해시는 다음과 같다. SQLite와 LiteDB의 �
 
 ## 16.5 Unity 배치 검증
 
-Unity `6000.3.14f1`에서 V1 생성물을 제외한 격리 프로젝트를 사용한다. Phase 3은 S100의 C1~C3 × FixedV1/WeightedV1 × 두 지원 포맷 파일 12개와 S10K/C2/FixedV1을 검증했다. Phase 3 배치의 S100K 부하는 미실행이다. 아래 수치는 마지막 구현 배치의 검사 결과이며 벤치마크 성능 수치와 구분한다.
+Unity `6000.3.14f1`에서 V1 생성물을 제외한 격리 프로젝트를 사용한다. Phase 3.1은 Seed 42의 S100 C1~C3 × FixedV1/WeightedV1 여섯 요청을 세 조합으로 발행·재개방해 Canonical 해시와 논리 건수를 대조했다. 양수·음수와 지수 없는 소수의 언더플로 거부, 부호·지수가 있는 실제 0의 해시 보존도 확인했다. Phase 3 회귀는 기존 두 조합의 S100 파일 12개와 S10K/C2/FixedV1을 검증한다. S100K 부하와 전체 144개 검증은 Phase 3.7 범위다. 아래 수치는 배치 검증 결과다.
 
 | 배치 진입점 | 통과 | 실패 | 종료 코드 |
 | - | -: | -: | -: |
-| `ResearchDataPhase3Validation.RunPhase3` | 261 | 0 | 0 |
+| `ResearchDataPhase31Validation.RunPhase31` | 158 | 0 | 0 |
+| `ResearchDataPhase3Validation.RunPhase3` | 259 | 0 | 0 |
 | `ResearchDataPhase2Validation.RunPhase2` | 177 | 0 | 0 |
 | `ResearchDataValidation.RunPhase1` | 133 | 0 | 0 |
 
 ```text
+Unity -batchmode -nographics -projectPath "<임시 프로젝트>" -executeMethod ResearchDataPhase31Validation.RunPhase31 -logFile "<Phase 3.1 로그>"
 Unity -batchmode -nographics -projectPath "<임시 프로젝트>" -executeMethod ResearchDataPhase3Validation.RunPhase3 -logFile "<Phase 3 로그>"
 Unity -batchmode -nographics -projectPath "<임시 프로젝트>" -executeMethod ResearchDataPhase2Validation.RunPhase2 -logFile "<Phase 2 로그>"
 Unity -batchmode -nographics -projectPath "<임시 프로젝트>" -executeMethod ResearchDataValidation.RunPhase1 -logFile "<Phase 1 로그>"
@@ -1501,7 +1507,7 @@ GameData_V2_S10K_C2_Mid_Document.db
 
 쓰기와 재개방 검증은 최종 디렉터리의 형제 staging 디렉터리에서 진행한다. DB와 JSON Manifest를 묶어 최종 이름으로 이동하고, 발행물도 다시 열어 검증한다. 빌더는 경로가 이미 있으면 충돌로 종료하고 기존 파일을 보존한다. 발행물은 DB 본체와 Manifest로 구성된다. Unity가 가져올 때 생성한 두 파일의 `.meta`는 재개방 검증에서 허용한다.
 
-Unity의 **Tools → Benchmark Data Generator V2...**에서 포맷·Shape·Scale·Complexity를 다중 선택하고 시드와 인벤토리 분포를 지정한다. SQLite Relational과 LiteDB Document를 `Assets/StreamingAssets/V2`에 생성한다. 같은 요청의 결과가 이미 있으면 파일을 재개방하고 새 Canonical 결과의 해시와 대조해 재사용 여부를 결정한다. 기존 **Tools → Benchmark Data Generator...**는 V1 생성에 사용한다.
+Unity의 **Tools → Benchmark Data Generator V2...**에서 포맷·Shape·Scale·Complexity를 다중 선택하고 시드와 인벤토리 분포를 지정한다. SQLite Relational, SQLite Document, LiteDB Document를 `Assets/StreamingAssets/V2`에 생성한다. 같은 요청의 결과가 이미 있으면 파일을 재개방하고 새 Canonical 결과의 해시와 대조해 재사용 여부를 결정한다. 기존 **Tools → Benchmark Data Generator...**는 V1 생성에 사용한다.
 
 ### 17.3.1 생성 매트릭스 및 도구 확장 (Phase 3.6)
 
@@ -1514,9 +1520,15 @@ Unity의 **Tools → Benchmark Data Generator V2...**에서 포맷·Shape·Scale
 | Distribution | FixedV1, WeightedV1 |
 | DataSeed | 기본 42, 사용자 지정 가능 |
 
-기본 Seed 한 개 기준 포맷당 36개, 분포당 전체 72개, 두 분포 합계 144개 조합을 생성할 수 있어야 한다. 기존 파일명 및 DatasetId 경로 계약을 유지한다. SQLite Native와 ORM은 같은 SQLite 파일을 사용하므로 별도 데이터셋으로 계산하지 않는다.
+기본 Seed 42 기준 포맷당 72개, 분포당 전체 72개, 두 분포 합계 144개 조합을 생성할 수 있어야 한다. SQLite Native와 ORM은 같은 SQLite 파일을 공유하며 하나의 물리 조합으로 센다. 기존 파일명과 발행 경로는 §17.3.2의 재사용 규칙을 따른다.
 
-기존 V2 Editor 도구에 분포 다중 선택, 선택 조합 수 표시, Generate Selected, Generate All, Verify Existing, 진행률 및 Cancel을 추가한다. 같은 논리 요청은 한 번 생성하여 각 포맷과 Shape에 전달한다. 모든 조합의 생성 기능 완성과 전체 파일의 상시 보관은 구분하며, 대규모 생성물의 Git 커밋은 필수가 아니다.
+기존 V2 Editor 도구에 분포 다중 선택, 선택 조합 수 표시, Generate Selected, Generate All, Verify Existing, 진행률 및 Cancel을 추가한다. 같은 논리 요청은 한 번 생성하여 각 포맷과 Shape에 전달한다. 144개 전수 실행과 검증은 Phase 3.7에서 수행한다. 검증이 끝난 생성물의 상시 보관과 Git 커밋은 별도로 결정한다.
+
+### 17.3.2 기존 V2 저장 스키마와 발행물 재사용
+
+- SQLite Relational, SQLite Document, LiteDB Document는 각 `StorageSchemaVersion=1`의 물리 스키마·파일명·경로를 사용한다. 나머지 세 조합은 각자의 경로에 최초 저장 스키마를 추가한다. 같은 논리 요청의 DatasetId와 Canonical State Hash는 여섯 조합에서 공유한다.
+- 발행된 DB·Manifest는 같은 Format, Shape, DatasetId, 저장 스키마 버전일 때 새 읽기 전용 연결로 다시 연다. §16의 물리·논리 검증을 통과하고 새 Canonical 결과의 해시와 일치하면 재사용한다. 검증 실패나 경로 충돌은 보고하고 기존 파일을 보존한다.
+- 호환되지 않는 물리 변경이 필요하면 해당 Format × Shape의 `StorageSchemaVersion`을 올리고 새 버전의 경로를 함께 확정한다. 기존 버전의 발행물과 경로는 보존한다. 같은 Canonical 입력을 표현하는 물리 변경에서는 DatasetId와 Canonical State Hash를 유지한다.
 
 ## 17.4 Dataset Manifest
 
@@ -1524,36 +1536,36 @@ Unity의 **Tools → Benchmark Data Generator V2...**에서 포맷·Shape·Scale
 | - | - |
 | 논리 요청 | `DatasetId`, `SchemaVersion=2`, `GeneratorVersion=1`, `DataSeed`, `RuntimeScale`, `RuntimeEntityCount`, `MasterScale`, `Complexity`, `DistributionProfile` |
 | 논리 결과 | `LogicalRecordCounts`, `DistributionSummary`, `CanonicalStateHash`, `CanonicalHashFormatVersion=1` |
-| 물리 결과 | `Shape`, `Format`, `StorageSchemaVersion=1`, `PhysicalRecordCounts`, `DataSourceSize`. 논리 Manifest에서는 물리 필드를 비워 둔다. |
+| 물리 결과 | `Shape`, `Format`, `StorageSchemaVersion`, `PhysicalRecordCounts`, `DataSourceSize`. 현재 세 조합의 저장 스키마 버전은 `1`이다. 논리 Manifest에서는 물리 필드를 비워 둔다. |
 
 `DatasetId`는 `v2-`에 요청의 SHA-256 소문자 hex 64자리를 붙인다. 입력은 순서대로 도메인 태그 `SQLiteMemoryEngine.DatasetId.V1`, 논리 스키마·생성기 버전, MasterProfile, Entity 수, Complexity, DataSeed, DistributionProfile이다. 숫자·문자열은 §16.3의 형식으로 기록한다. 서로 다른 포맷·Shape의 같은 논리 요청은 같은 DatasetId를 가진다. 상태 해시는 요청 ID와 독립적으로 실제 Master·Runtime 필드를 검증한다.
 
-발행 시 논리 Manifest의 요청과 모델별 건수·분포를 실제 Canonical 결과와 대조한다. 재개방 시 Manifest 요청에서 DatasetId를 다시 계산하고, 내부 헤더와 외부 Manifest의 식별자·버전·해시·포맷/Shape를 대조한다. 복원 데이터의 Entity 수·초기 PRNG 상태·분포가 요청 및 Manifest와 맞아야 한다. `PhysicalRecordCounts`는 SQLite 테이블별 행 또는 LiteDB 컬렉션별 문서에 내부 헤더 한 건을 포함한다. LiteDB 중첩 배열 원소는 논리 건수에서 센다. `DataSourceSize`는 DB 본체의 바이트 수다. [Manifest 모델](../Assets/01.Scripts/Builder/DatasetManifest.cs) · [발행·재개방 검증](../Assets/01.Scripts/Builder/V2DatasetBuilder.cs)
+발행 시 논리 Manifest의 요청과 모델별 건수·분포를 실제 Canonical 결과와 대조한다. 재개방 시 Manifest 요청에서 DatasetId를 다시 계산하고, 내부 헤더와 외부 Manifest의 식별자·버전·해시·포맷/Shape를 대조한다. 복원 데이터의 Entity 수·초기 PRNG 상태·분포가 요청 및 Manifest와 맞아야 한다. `PhysicalRecordCounts`는 SQLite 테이블별 행 또는 LiteDB 컬렉션별 문서에 내부 헤더 한 건을 포함한다. Document의 중첩 배열 원소는 논리 건수에서 센다. `DataSourceSize`는 DB 본체의 바이트 수다. [Manifest 모델](../Assets/01.Scripts/Builder/DatasetManifest.cs) · [발행·재개방 검증](../Assets/01.Scripts/Builder/V2DatasetBuilder.cs)
 
-Seed 42의 S100/`FixedV1`에서 확인한 물리 합계는 다음과 같다. 복잡도가 달라져도 LiteDB의 Runtime 문서는 Entity 100건과 WorldState 한 건을 유지하며, 하위 상태는 Entity 문서에 포함된다.
+Seed 42의 S100/`FixedV1`에서 확인한 물리 합계는 다음과 같다. SQLite와 LiteDB의 Document는 Entity 100건과 WorldState 한 건을 유지하며, 하위 상태는 Entity 문서에 포함된다.
 
-| Complexity | SQLite 물리 행 | LiteDB 물리 문서 |
-| - | -: | -: |
-| C1 | 5,802 | 5,702 |
-| C2 | 15,402 | 13,602 |
-| C3 | 23,652 | 19,902 |
+| Complexity | SQLite Relational 물리 행 | SQLite Document 물리 행 | LiteDB Document 물리 문서 |
+| - | -: | -: | -: |
+| C1 | 5,802 | 5,702 | 5,702 |
+| C2 | 15,402 | 13,602 | 13,602 |
+| C3 | 23,652 | 19,902 | 19,902 |
 
 # 18. 프로젝트 구조
 
 | 현재 경로 | 역할 |
 | - | - |
 | `Assets/01.Scripts/Data/Canonical/` | Master·Runtime 모델, CanonicalDataSet, 상태 불변 조건, 상태 해시 |
-| `Assets/01.Scripts/Data/Mapping/` | RelationalMapper, DocumentMapper와 역변환 |
+| `Assets/01.Scripts/Data/Mapping/` | RelationalMapper, DocumentMapper, SqliteDocumentMapper와 역변환 |
 | `Assets/01.Scripts/Builder/` | CanonicalDataSpec, CanonicalDataGenerator, DatasetManifest, V2DatasetBuilder |
-| `Assets/01.Scripts/Builder/FormatBuilder/` | SqliteV2FormatBuilder, LiteDbV2FormatBuilder 및 기존 V1 포맷 Builder |
-| `Assets/01.Scripts/Editor/` | §16.5의 Phase 1·2·3 배치 검증 |
+| `Assets/01.Scripts/Builder/FormatBuilder/` | SqliteV2FormatBuilder, SqliteDocumentV2FormatBuilder, LiteDbV2FormatBuilder 및 기존 V1 포맷 Builder |
+| `Assets/01.Scripts/Editor/` | §16.5의 Phase 1·2·3·3.1 배치 검증 |
 | `Assets/01.Scripts/Query/`, `Assets/01.Scripts/Bulk Loading/` | 기존 A안의 조회·로드·측정 |
 
-Phase 3.1~3.7에서 기존 Mapper 및 Format Builder를 확장하고 SparseMapper와 검증 경로를 추가한다. 이후 Workload와 B/C 런타임 세션, 벤치마크를 새 파일로 추가한다. 기존 구조와 호출 경계를 재사용하고 Unity의 `.meta` 및 GUID 참조를 보존한다.
+Phase 3.2~3.7에서 기존 Mapper 및 Format Builder를 확장하고 SparseMapper와 검증 경로를 추가한다. 이후 Workload와 B/C 런타임 세션, 벤치마크를 새 파일로 추가한다. 기존 구조와 호출 경계를 재사용하고 Unity의 `.meta` 및 GUID 참조를 보존한다.
 
 # 19. 단계별 구현 계획
 
-## Phase 0~3 — 완료한 데이터 기반
+## Phase 0~3.1 — 완료한 데이터 기반
 
 | Phase | 확정 내용 |
 | - | - |
@@ -1561,31 +1573,29 @@ Phase 3.1~3.7에서 기존 Mapper 및 Format Builder를 확장하고 SparseMappe
 | 1 | Master·Runtime Canonical 모델, C1~C3 누적 복잡도, 키·불변 조건 및 수동 fixture를 구현했다. |
 | 2 | 결정론적 데이터 생성기, Scale·분포 프로파일, 논리 Manifest 및 상태 해시를 구현했다. |
 | 3 | SQLite Relational·LiteDB Document 저장과 실제 파일 재개방을 구현했다. Manifest 요청, 논리·물리 건수 및 상태 해시를 대조하며 SQLite 물리 제약도 검증한다. |
+| 3.1 | SQLite Document 저장과 재개방, SQLite JSON 경로 조회, 실수 언더플로 거부를 구현했다. S100 여섯 요청에서 세 저장 조합의 Canonical 해시와 논리 건수를 대조한다. |
 
 완료된 단계의 배치 진입점은 §16.5에 있다. 기존 검증 결과는 보존하며 다음 확장 단계의 성공으로 간주하지 않는다.
 
-## Phase 3.1~3.7 — 공통 데이터셋 완성 (P0, 미착수 계획)
+## Phase 3.2~3.7 — 공통 데이터셋 완성 (P0, 미착수 계획)
 
 | Phase | 작업 | 완료 기준 |
 | - | - | - |
-| 3.1 | SQLite Document | Entity JSON 문서 및 Master/World 저장, 실제 파일 역변환, JSON 기능 확인 |
 | 3.2 | LiteDB Relational | 모델별 컬렉션, 단일·복합 키 및 참조 검증, 실제 파일 역변환 |
 | 3.3 | Sparse Mapper | 타입 보존, 필수/가변 속성 구분, 누락과 null/0/false 구분, Canonical 왕복 |
 | 3.4 | SQLite Sparse | Typed EAV 저장 및 재개방, 키·타입 제약 검증 |
 | 3.5 | LiteDB Sparse | 동적 필드 저장 및 재개방, BSON 타입 및 참조 검증 |
 | 3.6 | 데이터셋 생성 도구 확장 | §17.3.1의 144개 조합 선택·생성·검증 가능, 취소 및 충돌 보호 |
-| 3.7 | 전체 데이터셋 검증 및 스키마 확정 | 아래 검증 게이트 통과 |
+| 3.7 | 전체 데이터셋 검증 및 스키마 확정 | Seed 42의 DB·Manifest 144개 실제 생성·재개방 검증 및 아래 게이트 통과 |
 
 ### Phase 3.7 검증 게이트
 
-- S100: 6개 Format × Shape × 3개 Complexity × 2개 Distribution = 36개 실제 파일 생성·재개방 검증.
-- S1K: 동일 36개 조합으로 생성 및 참조 관계 검증.
-- S10K: 대표 C2/FixedV1을 여섯 조합에서 검증하고 필요에 따라 C3/WeightedV1을 추가한다.
-- S100K: 여섯 조합의 C3/FixedV1을 우선 순차 생성하여 대규모 저장·재개방 및 메모리 검증을 수행한다. 자원 제약으로 미실행한 조합은 명시하고 완료 여부를 개발자와 확인한다.
-- 같은 DatasetId의 모든 물리 조합에서 Canonical State Hash, 논리 건수, 참조 무결성이 일치해야 한다. 물리 건수와 크기는 조합별로 기록한다.
-- 기존 V1 및 Phase 1~3 회귀 테스트, Unity 컴파일, 실패·취소·충돌 보호를 검증한다.
+- Seed 42로 S100, S1K, S10K, S100K 각각에서 6개 Format × Shape 조합, C1~C3, FixedV1·WeightedV1을 전수 실행한다. Scale당 36개, 총 144개의 실제 DB·Manifest 묶음을 발행하고 재개방 검증한다. 이미 발행한 묶음은 이번 검증에서 §17.3.2의 재사용 조건을 충족하면 포함할 수 있다.
+- 144개 각각에서 Manifest 요청·저장 스키마·크기·물리 건수를 확인하고, 실제 DB를 복원하여 논리 건수·참조 무결성·Canonical State Hash를 원본 Canonical 데이터와 대조한다. 같은 DatasetId를 가진 여섯 조합의 논리 결과는 모두 일치해야 한다.
+- 대규모 조합은 순차 실행할 수 있다. S100K의 저장·재개방 중 최대 메모리와 각 조합의 물리 건수, 파일 크기, 검증 상태를 기록한다. 자원 제약으로 중단하면 실패·미실행 조합을 기록하고 이어서 검증한다.
+- 기존 V1 및 Phase 1~3.1 회귀 테스트, Unity 컴파일, 실패·취소·충돌 보호를 검증한다.
 - 소규모 C2 데이터에서 HP 조회·변경, 좌표 갱신, 인벤토리 변경, 복합 트랜잭션 실패 복구의 대표 연산을 여섯 조합에 대해 확인한다. 이는 스키마 적합성 검증이며 B안 성능 벤치마크가 아니다. 원본 발행 파일은 변경하지 않는다.
-- 검증 결과와 미실행 범위를 문서화하고 개발자 확인 후 V2 스키마를 확정한다. 이후 Phase 4로 진행한다.
+- 144개 모두 통과하고 나머지 회귀·대표 연산 검증을 마치면, 결과를 문서화하고 개발자 확인을 거쳐 V2 스키마를 확정한다. 이때 Phase 3.7을 완료하고 Phase 4로 진행한다.
 
 ## Phase 4 — 연구 B안 Hot-Path
 
@@ -1689,11 +1699,11 @@ Phase 3.1~3.7에서 기존 Mapper 및 Format Builder를 확장하고 SparseMappe
 
 - [ ] SQLite 및 LiteDB 각각 Relational, Document, Sparse 지원
 - [ ] 4개 Scale, 3개 Complexity, 2개 Distribution 지원
-- [ ] 144개 기본 조합 생성 기능 및 Editor 도구 확장
-- [ ] 실제 파일 재개방, Manifest 및 Canonical State Hash 검증
-- [ ] Phase 3.7 규모별 검증 및 대표 변경·트랜잭션 검증
+- [ ] Seed 42 기준 144개 기본 조합 생성 기능 및 Editor 도구 확장
+- [ ] Phase 3.7에서 Seed 42 기준 144개 실제 DB·Manifest 발행 또는 검증 후 재사용, 전수 재개방·Canonical State Hash 검증 통과
+- [ ] 대표 변경·트랜잭션 검증과 S100K 최대 메모리 기록
 - [ ] 실패·취소·충돌 처리 및 V1 보호
-- [ ] Unity 컴파일 및 회귀 검증, 미실행 범위 기록
+- [ ] Unity 컴파일 및 회귀 검증, 조합별 검증 결과 기록
 - [ ] 개발자 확인 후 스키마 확정
 
 ## 20.2 연구 B안
@@ -1854,7 +1864,7 @@ AI 개발 에이전트는 기존 프로젝트의 AGENTS.md, CLAUDE.md 및 기타
 
 ## 21.6 후속 작업 인계
 
-Phase 0~3에서 검증한 데이터 기반을 사용해 요청된 단계만 진행한다. 다음 작업은 Phase 3.1(SQLite Document)이다. Phase 3.7 완료 게이트 및 개발자 확인 전에는 Phase 4 이후의 연구 기능 구현으로 넘어가지 않는다. Phase 4의 런타임 세션은 §9의 지원 조합, §16의 정합성 검증, §17의 V2 파일 및 Manifest 계약을 기준으로 연결한다. V1과 기존 A안의 경로는 §2.3에 따라 보존한다.
+Phase 0~3.1에서 검증한 데이터 기반을 사용해 요청된 단계만 진행한다. 다음 구현 계획은 Phase 3.2(LiteDB Relational)이다. Phase 4는 Phase 3.7의 Seed 42 데이터셋 144개 전수 재개방 검증 및 완료 게이트를 통과하고 개발자 확인을 받은 뒤 시작한다. 런타임 세션은 §9의 지원 조합, §16의 정합성 검증, §17의 V2 파일 및 Manifest 계약을 기준으로 연결한다. V1과 기존 A안의 경로는 §2.3에 따라 보존한다.
 
 ---
 
@@ -1874,7 +1884,4 @@ Phase 0~3에서 검증한 데이터 기반을 사용해 요청된 단계만 진�
 
 # 설계 검증 상태
 
-이 문서는 Phase 0~3의 구현 계약과 Phase 3.1~3.7 및 Phase 4~8의 변경된 계획을 함께 기록한다. Unity Editor 컴파일 및 데이터 배치 검증 기준은 §16.5에 있다. 워크로드 비율, 기본 측정 횟수, 프레임 예산은 후속 벤치마크의 설정과 목표이며, 이 문서의 데이터 검증 결과에는 B/C 성능 측정이 포함되지 않는다.
-
-
-이번 개정은 계획 변경이며 신규 조합의 구현 또는 Unity 실행 검증을 수행한 것이 아니다. 기존 Phase 0~3의 검증 기록은 원문 그대로 유지한다.
+이 문서는 Phase 0~3.1의 구현 계약과 Phase 3.2~3.7 및 Phase 4~8 계획을 기록한다. Unity Editor의 데이터 배치 결과와 실행 범위는 §16.5에 있다. 워크로드 비율, 기본 측정 횟수, 프레임 예산은 후속 벤치마크의 설정과 목표다.
