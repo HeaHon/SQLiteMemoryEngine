@@ -258,12 +258,14 @@ namespace SQLiteMemoryEngine.ResearchData.Storage
 
                 // 4) 새 읽기 전용 연결로 실제 내용 역변환·검증
                 Enter(V2BuildStage.ReadBack);
+                ct.ThrowIfCancellationRequested();
                 var verified = VerifyDb(builder, dbPath, logical, format, shape, ref stage);
                 stage = V2BuildStage.Files;
                 CheckFiles(staging, new[] { dbName }, format, shape);
 
                 // 5) 아티팩트 Manifest (원본 논리 Manifest 복제 + 물리 정보)
                 Enter(V2BuildStage.Manifest);
+                ct.ThrowIfCancellationRequested();
                 var artifact = logical;
                 artifact.Shape = shape.ToString();
                 artifact.Format = V2DatasetPath.FormatName(format);
