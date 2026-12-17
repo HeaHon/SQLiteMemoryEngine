@@ -104,3 +104,25 @@ InitTestScene*.unity*
 
 # Auto-generated cache in Assets folder
 /[Aa]ssets/[Ss]ceneDependencyCache*
+
+# Unity StreamingAssets Benchmark Data
+Assets/StreamingAssets
+Assets/StreamingAssets/JSON/
+Assets/StreamingAssets/Binary/
+Assets/StreamingAssets/MessagePack/
+Assets/StreamingAssets/SQLite/
+Assets/StreamingAssets/LiteDB/
+Assets/StreamingAssets/RocksDB/
+Assets/StreamingAssets/FlatBuffers
+
+# Local-only Asset Store assets and Unity editor extensions
+/Assets/LocalOnly/*
+!/Assets/LocalOnly/.gitkeep
+/Assets/LocalOnly.meta
+
+# Local-only tools outside Unity's Assets folder
+/Tools/LocalOnly/*
+!/Tools/LocalOnly/.gitkeep
+
+# Graphify's machine-local project root
+/graphify-out/.graphify_root
