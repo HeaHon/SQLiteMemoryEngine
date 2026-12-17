@@ -32,6 +32,13 @@ namespace SQLiteMemoryEngine.ResearchData.Canonical
         public Dictionary<string, long> PhysicalRecordCounts;
         public long? DataSourceSize;
 
+        // 물리 DB 레이아웃 버전. 논리 Manifest(null)에서는 직렬화하지 않아 Phase 2 JSON과 호환된다.
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public int? StorageSchemaVersion;
+
+        /// <summary>JSON 왕복 깊은 복사. 원본 논리 Manifest를 변경하지 않고 아티팩트 정보를 덧붙일 때 사용한다.</summary>
+        public DatasetManifest Clone() => FromJson(ToJson());
+
         public string ToJson() => JsonConvert.SerializeObject(this, Formatting.Indented);
 
         public static DatasetManifest FromJson(string json) => JsonConvert.DeserializeObject<DatasetManifest>(json);

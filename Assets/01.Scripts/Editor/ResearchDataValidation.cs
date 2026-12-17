@@ -84,6 +84,9 @@ public static class ResearchDataValidation
         return f;
     }
 
+    /// <summary>Phase 3 저장소 왕복 테스트가 같은 수동 fixture를 직접 사용하기 위한 접근자. 호출마다 독립 객체다.</summary>
+    internal static CanonicalDataSet BuildFixture(DataComplexity c) => NewFixture(c).Build();
+
     const DataComplexity C1 = DataComplexity.C1_Low, C2 = DataComplexity.C2_Mid, C3 = DataComplexity.C3_High;
 
     // ---------------- Runner ----------------

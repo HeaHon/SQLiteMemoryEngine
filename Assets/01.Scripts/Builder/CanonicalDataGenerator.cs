@@ -446,11 +446,13 @@ namespace SQLiteMemoryEngine.ResearchData.Canonical
 
         // ---------------- Manifest ----------------
 
-        static DatasetManifest BuildManifest(CanonicalDataSet data, CanonicalDataSpec spec)
+        /// <summary>모델별 실제 논리 건수. 생성 Manifest와 저장소 역변환 검증이 같은 집계를 사용한다.</summary>
+        public static LogicalRecordCounts CountRecords(CanonicalDataSet data)
         {
+            if (data == null) throw new ArgumentNullException(nameof(data));
             var m = data.Master;
             var r = data.Runtime;
-            var counts = new LogicalRecordCounts
+            return new LogicalRecordCounts
             {
                 CharacterDefinition = m.CharacterDefinitions.Count,
                 ItemDefinition = m.ItemDefinitions.Count,
@@ -478,6 +480,32 @@ namespace SQLiteMemoryEngine.ResearchData.Canonical
                 MasterTotal = m.TotalCount,
                 RuntimeTotal = r.TotalCount,
             };
+        }
+
+        static DatasetManifest BuildManifest(CanonicalDataSet data, CanonicalDataSpec spec)
+        {
+            return new DatasetManifest
+            {
+                DatasetId = ComputeDatasetId(spec),
+                SchemaVersion = CanonicalDataSet.SchemaVersion,
+                GeneratorVersion = GeneratorVersion,
+                DataSeed = spec.DataSeed,
+                RuntimeScale = spec.RuntimeScale.ToString(),
+                RuntimeEntityCount = spec.RuntimeEntityCount,
+                Complexity = spec.Complexity.ToString(),
+                MasterScale = spec.MasterProfile.ToString(),
+                DistributionProfile = spec.Distribution.ToString(),
+                LogicalRecordCounts = CountRecords(data),
+                DistributionSummary = SummarizeDistribution(data, spec.Distribution),
+                CanonicalStateHash = CanonicalStateHash.Compute(data),
+                CanonicalHashFormatVersion = CanonicalStateHash.FormatVersion,
+            };
+        }
+
+        internal static DistributionSummary SummarizeDistribution(CanonicalDataSet data, DistributionProfile distribution)
+        {
+            var m = data.Master;
+            var r = data.Runtime;
 
             var rarity = new ItemRarityCounts();
             foreach (var item in m.ItemDefinitions)
@@ -506,9 +534,9 @@ namespace SQLiteMemoryEngine.ResearchData.Canonical
                 foreach (var entity in r.Entities)
                 {
                     perOwner.TryGetValue(entity.EntityId, out int size);
-                    if (spec.Distribution == DistributionProfile.FixedV1 && size != FixedInventoryPerEntity)
+                    if (distribution == DistributionProfile.FixedV1 && size != FixedInventoryPerEntity)
                         throw new InvalidOperationException(
-                            $"Entity {entity.EntityId}의 인벤토리 {size}건이 {spec.Distribution}과 일치하지 않습니다.");
+                            $"Entity {entity.EntityId}의 인벤토리 {size}건이 {distribution}과 일치하지 않습니다.");
                     if (size > InventoryBuckets[4].max)
                         throw new InvalidOperationException($"Entity {entity.EntityId}의 인벤토리 {size}건이 지원 구간을 초과합니다.");
 
@@ -519,7 +547,7 @@ namespace SQLiteMemoryEngine.ResearchData.Canonical
                     else buckets.Extreme++;
                 }
 
-                if (spec.Distribution == DistributionProfile.WeightedV1)
+                if (distribution == DistributionProfile.WeightedV1)
                 {
                     int[] actualCounts = { buckets.Empty, buckets.Small, buckets.Normal, buckets.Large, buckets.Extreme };
                     for (int i = 0; i < actualCounts.Length; i++)
@@ -528,7 +556,7 @@ namespace SQLiteMemoryEngine.ResearchData.Canonical
                         int expected = r.Entities.Count * bucket.percent / 100;
                         if (actualCounts[i] != expected)
                             throw new InvalidOperationException(
-                                $"{spec.Distribution} 인벤토리 구간 {bucket.min}~{bucket.max}의 소유자 수가 일치하지 않습니다. " +
+                                $"{distribution} 인벤토리 구간 {bucket.min}~{bucket.max}의 소유자 수가 일치하지 않습니다. " +
                                 $"기대 {expected}, 실제 {actualCounts[i]}.");
                     }
                 }
@@ -538,22 +566,7 @@ namespace SQLiteMemoryEngine.ResearchData.Canonical
                 summary.EquipmentTotal = r.Equipment.Count;
             }
 
-            return new DatasetManifest
-            {
-                DatasetId = ComputeDatasetId(spec),
-                SchemaVersion = CanonicalDataSet.SchemaVersion,
-                GeneratorVersion = GeneratorVersion,
-                DataSeed = spec.DataSeed,
-                RuntimeScale = spec.RuntimeScale.ToString(),
-                RuntimeEntityCount = spec.RuntimeEntityCount,
-                Complexity = spec.Complexity.ToString(),
-                MasterScale = spec.MasterProfile.ToString(),
-                DistributionProfile = spec.Distribution.ToString(),
-                LogicalRecordCounts = counts,
-                DistributionSummary = summary,
-                CanonicalStateHash = CanonicalStateHash.Compute(data),
-                CanonicalHashFormatVersion = CanonicalStateHash.FormatVersion,
-            };
+            return summary;
         }
     }
 }
