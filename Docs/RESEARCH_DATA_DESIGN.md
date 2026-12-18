@@ -9,7 +9,7 @@
 | 데이터 스키마 버전 | V2 |
 | 연구 우선순위 | B → C → A |
 | 주요 개발 환경 | Unity / C# |
-| 문서 상태 | Phase 0~3.6 구현·검증 완료. Phase 3.7은 Seed 42 데이터셋 133/144개 발행·재개방 검증 통과, 전수 검증 미완료 |
+| 문서 상태 | Phase 0~3.6 구현·검증 완료. Phase 3.7은 Seed 42 데이터셋 133/144개 발행·재개방 검증 통과, 전수 검증 미완료. Phase 4 Hot-Path 구현 및 S100·S1K 측정 조건 집중 회귀 검증 통과 |
 | 검증 환경 | Unity 6000.3.14f1 Editor 배치 |
 | 주요 사용 대상 | 개발자, Codex, Claude Code |
 
@@ -806,7 +806,7 @@ SQLite는 Relational 형태만 사용하고 LiteDB는 Document 형태만 사용�
 
 지원하지 않는 조합은 Unsupported로 기록한다.
 
-Phase 3.5까지 다음 여섯 조합의 파일 발행을 구현했다. 연구 성능 측정은 Phase 3.7 검증 이후에 수행한다.
+Phase 3.5까지 다음 여섯 조합의 파일 발행을 구현했다. Phase 4에서는 재개방을 통과한 데이터로 선택 프로파일의 구현·정합성 검증과 측정을 진행할 수 있다. Phase 3.7 전수 검증과 V2 스키마 확정 상태는 별도로 기록한다.
 
 | 포맷 | Relational | Document | Sparse |
 | --- | --- | --- | --- |
@@ -991,7 +991,7 @@ In-Memory DB를 게임 런타임 상태의 원본 저장소로 사용했을 때 
 | B-H04 | 전투 스탯 Projection | C1\~C3 |
 | B-H05 | 장착 무기 및 효과 조회 | C2\~C3 |
 | B-H06 | 상태이상 지속시간 감소 | C2\~C3 |
-| B-H07 | 스킬 쿨다운 감소 | C3 |
+| B-H07 | 스킬 쿨다운 조회 후 양수는 1 감소·갱신, 0은 그대로 반환하고 쓰기 생략 | C3 |
 | B-H08 | 다중 엔티티 배치 갱신 | C1\~C3 |
 | B-H09 | 범위 내 엔티티 검색 | C1\~C3 |
 | B-H10 | 피해 처리 트랜잭션 | C2\~C3 |
@@ -1320,6 +1320,8 @@ FlatBuffers, MessagePack, Raw Binary, JSON의 추가 조회 최적화는 후순�
 인덱스의 생성 비용과 수정 시 유지 비용을 구분하여 기록한다.
 
 C# Collection의 보조 인덱스도 동일한 기준으로 관리한다.
+
+Phase 4 Hot-Path의 `I1_Standard`는 기본 키·필수 유일성 제약과 `Transform(zone_id)` 단일 검색용 보조 인덱스다. SQLite Relational·Sparse는 `zone_id` 일반 인덱스, SQLite Document는 `transform.zone_id` JSON 식 인덱스, LiteDB는 동일 필드의 단일 인덱스, 두 C# 기준군은 Zone별 보조 조회 구조를 사용한다. H09의 X·Y 범위 조건은 Zone 후보에 적용한다. 좌표를 포함하는 복합 인덱스는 별도 `I2_Optimized` 프로파일에서 측정한다.
 
 ## 15.2 트랜잭션 프로파일
 
@@ -1655,11 +1657,13 @@ S100K 메모리 증적은 쓰기 0/36개, 재개방 25/36개다. 재개방 구�
 - `-sme37Mode Regression`은 격리된 S100 fixture에서 이 보호 동작과 여섯 저장 조합의 대표 변경·롤백을 확인한다.
 - 기존 V1 및 Phase 1~3.6 회귀 테스트, Unity 컴파일, 실패·취소·충돌 보호를 검증한다.
 - 소규모 C2 데이터에서 HP 조회·변경, 좌표 갱신, 인벤토리 변경, 복합 트랜잭션 실패 복구의 대표 연산을 여섯 조합에 대해 확인한다. 이는 스키마 적합성 검증이며 B안 성능 벤치마크가 아니다. 원본 발행 파일은 변경하지 않는다.
-- 144개 모두 통과하고 나머지 회귀·대표 연산 검증을 마치면, 결과를 문서화하고 개발자 확인을 거쳐 V2 스키마를 확정한다. 이때 Phase 3.7을 완료하고 Phase 4로 진행한다.
+- 144개 모두 통과하고 나머지 회귀·대표 연산 검증을 마치면, 결과를 문서화하고 개발자 확인을 거쳐 V2 스키마를 확정한다. 이때 Phase 3.7을 완료한다.
 
 ## Phase 4 — 연구 B안 Hot-Path
 
 우선순위: P0
+
+사용자 요청에 따라 Phase 3.7 전수 검증에 앞서 검증된 발행물로 Phase 4에 착수한다. 최초 검증은 Seed 42 S100 C1~C3/FixedV1의 여섯 저장 조합을 사용한다. S10K/C2/FixedV1은 후속 대표 측정 입력이다. 잔여 S100K 11개 발행과 메모리 증적, V2 스키마 확정은 Phase 3.7에서 추적한다. [Phase 4 구현·검증 인계](RESEARCH_B_PHASE_4_HANDOFF.md)
 
 - Collection 기준군 구현
 
@@ -1676,6 +1680,30 @@ S100K 메모리 증적은 쓰기 0/36개, 재개방 25/36개다. 재개방 구�
 - Hot-Path 테스트 구현
 
 - 공통 측정 지표 적용
+
+### 2026-12-18 Hot-Path 구현 및 1차 배치 결과
+
+- 구현: [Hot-Path 워크로드](../Assets/01.Scripts/ResearchB/HotPathWorkload.cs) · [세션·C# 기준군](../Assets/01.Scripts/ResearchB/HotPathSession.cs) · [SQLite Native·ORM](../Assets/01.Scripts/ResearchB/SqliteHotPathSessions.cs) · [LiteDB](../Assets/01.Scripts/ResearchB/LiteDbHotPathSessions.cs) · 배치 진입점 `ResearchBPhase4Validation.RunPhase4`.
+- 비교군: Collection(Dictionary+LINQ, 기준), Optimized Collection, SQLite Native·ORM × Relational/Document/Sparse, LiteDB × Relational/Document/Sparse (아홉 DB 실행 경로, 여섯 물리 조합). SQLite는 읽기 전용 원본을 `sqlite3_backup`으로 `:memory:`에 적재하고, LiteDB는 원본 바이트를 확장 가능한 `MemoryStream`(로그도 메모리)에 둔다. 1차 배치에서 SQLite는 `(zone_id, pos_x)` 복합 인덱스, LiteDB 및 C#은 Zone 단일 보조 인덱스를 사용했다.
+- 워크로드: WorkloadSeed 100, 연산별 SplitMix64 스트림. 워밍업 16·측정 128·배치 16이며, 워밍업 후 세션을 원본에서 다시 적재해 상태를 복원한다. 첫 명령들은 경계 범주를 강제한다. 생성기는 단계별로 HP와 상태 지속시간을 시뮬레이션해 HP 0과 상태 만료를 결정론적으로 만든다.
+- 1차 이력 (Unity 6000.3.14f1 Editor 배치, 보고 `C:\SME4\report`, 인덱스 및 H07 수정 이전 조건):
+  - S100 C1~C3 정합성: 통과 582, 실패 0. 대상은 발행물 3개와 경계 fixture 2개이며, 원본 SHA-256 전후 일치를 확인했다.
+  - S10K/C2 대표 측정: 통과 121, 실패 0.
+  - 모든 지원 조합의 반환값과 최종 Canonical 해시가 기준 C#과 일치했다. H08·H10의 실패 주입 롤백도 원자성 검사를 통과했다.
+- 경계 fixture: RuntimeDefaultV1의 무기 1,250종은 모두 효과 링크를 가지며, FixedV1에서는 전원이 장착한다. 따라서 비장착과 효과 없는 장착 무기는 발행 데이터에 없다. 이 사례는 보고 경로 아래 정합성 전용 fixture(기존 Builder로 기록)에서 대조했다.
+- 측정 제약:
+  - Unity Mono에서는 `GC.GetAllocatedBytesForCurrentThread`가 0을 반환한다. 관리 할당은 `ProfilerRecorder("GC Allocated In Frame")`의 명령 호출 구간 합계로 기록했다. 이 값은 프로세스 전체 카운터라 잡음 하한을 함께 기록한다.
+  - 수치는 Editor(Mono) 빠른 프로파일 값이며, 프레임 예산 점유율은 참고값이다.
+- 미수행 (사용자 요청으로 생략): 영향받은 V2 전용 회귀(Phase 3.5~3.7).
+
+### 2026-12-18 측정 조건 보완 및 회귀 검증
+
+- 인덱스: §15.1의 `I1_Standard`에 맞춰 모든 비교군의 위치 보조 조회 구조를 Zone 단일 키로 통일했다. SQLite의 세 Shape는 세션 전용 `p4_ix_zone` 인덱스를 생성하며 Canonical 내보내기용 복제 DB에서 제거한다. 기존 V2 발행 스키마에는 변경을 적용하지 않는다.
+- H07: 모든 비교군에서 해당 스킬을 조회한 후 쿨다운이 양수인 경우에만 감소·갱신한다. 0은 값 0을 반환하고 쓰기를 생략하며, 없는 키는 `NotFound`를 반환한다. SQLite Native·ORM의 Relational·Sparse는 Document와 동일한 조회 후 조건부 갱신 흐름을 사용한다.
+- 회귀 검증: SQLite Native·ORM과 LiteDB의 실제 메모리 DB 인덱스 정의를 확인해 Zone 단일 보조 인덱스만 존재하는지 대조한다. C3에서는 전체 11개 비교 경로의 기존 0, 1→0, 감소 후 0 재요청, 없는 스킬 결과를 검증하고, SQLite의 `total_changes()` 차이가 각각 0, 1, 0, 0인지 확인한다. 초기 적재 검증 세션에서 실행하고 해제하므로 연산별 워밍업과 측정에는 영향을 주지 않는다.
+- 검증 결과 (Unity 6000.3.14f1 Editor 배치, 종료 코드 0): 사용자 요청으로 장시간 전체 재생을 중단하고 Seed 42/FixedV1, S100·S1K/C3의 H07·H09에 집중했다. WorkloadSeed 100, 워밍업 16회, 측정 32회, 배치 16 설정에서 S100 95개, S1K 95개, 공통 환경 검사 2개로 총 192개 통과, 실패 0개였다. 각 Scale의 초기 적재 11개, 실제 인덱스 9개, H07 사례 44개, 연산 대조 22개가 모두 통과했다. SQLite Native·ORM의 각 Shape에서 위 네 가지 사례의 변경 행 수가 0, 1, 0, 0이었다. 모든 측정 연산의 반환값과 최종 Canonical 해시가 일치했다.
+- 증적: `Temp/P37Check-20261218/Phase4Regression-Focused-20261218/S100-S1K/20261218T010335Z-dca40d/phase4-report.json` 및 `phase4.log`. 중단된 전체 배치 로그는 `Temp/P37Check-20261218/Phase4Regression-20261218/S100-S1K/20261218T005528Z-df3297/phase4.log`에 보존했다. 중단 전 457개 검사 통과와 결함 있는 회귀 입력 2건(ID 0이 LiteDB 복합 키 계약을 위반)을 확인했고, 존재하지 않는 양수 스킬 ID로 입력을 수정한 후 집중 회귀 배치를 통과했다.
+- 보존 검증: Phase 4 착수 전과 비교하여 기존 A안 소스의 Git 차이 0건, StreamingAssets V1 1,128개 및 V2 698개 파일의 SHA-256 변경·누락 0건을 확인했다. S100·S1K의 전체 10개 연산 재배치, 경계 fixture 재실행 및 S10K 이상 수정 조건 측정은 시간 제약으로 생략했다. 1차 S10K 실측값은 수정 이전 조건의 이력으로 유지한다.
 
 ## Phase 5 — 연구 B안 Cold-Path 및 Mixed-Path
 
@@ -1926,7 +1954,7 @@ AI 개발 에이전트는 기존 프로젝트의 AGENTS.md, CLAUDE.md 및 기타
 
 ## 21.6 후속 작업 인계
 
-Phase 0~3.6에서 검증한 데이터 기반을 사용해 요청된 단계만 진행한다. 다음 계획은 Phase 3.7의 Seed 42 데이터셋 144개 전수 재개방 검증 및 스키마 확정이다. Phase 4는 해당 완료 게이트를 통과하고 개발자 확인을 받은 뒤 시작한다. 런타임 세션은 §9의 지원 조합, §16의 정합성 검증, §17의 V2 파일 및 Manifest 계약을 기준으로 연결한다. V1과 기존 A안의 경로는 §2.3에 따라 보존한다.
+Phase 0~3.6에서 검증한 데이터 기반을 사용해 요청된 단계만 진행한다. Phase 3.7의 Seed 42 데이터셋 144개 전수 검증과 스키마 확정은 미완료다. Phase 4는 §19에 지정한 검증된 발행물로 착수한다. 런타임 세션은 §9의 지원 조합, §16의 정합성 검증, §17의 V2 파일 및 Manifest 계약을 기준으로 연결한다. V1과 기존 A안의 경로는 §2.3에 따라 보존한다.
 
 ---
 
@@ -1946,4 +1974,4 @@ Phase 0~3.6에서 검증한 데이터 기반을 사용해 요청된 단계만 �
 
 # 설계 검증 상태
 
-이 문서는 Phase 0~3.6의 구현 계약, Phase 3.7의 진행 상황 및 Phase 4~8 계획을 기록한다. Unity Editor의 데이터 배치 결과와 실행 범위는 §16.5에 있다. 워크로드 비율, 기본 측정 횟수, 프레임 예산은 후속 벤치마크의 설정과 목표다.
+이 문서는 Phase 0~3.6의 구현 계약, Phase 3.7의 진행 상황, Phase 4의 구현·검증 결과 및 Phase 5~8 계획을 기록한다. Unity Editor의 데이터 배치 결과와 실행 범위는 §16.5 및 Phase 4 구현 기록에 있다. 워크로드 비율, 기본 측정 횟수, 프레임 예산은 후속 벤치마크의 설정과 목표다.
