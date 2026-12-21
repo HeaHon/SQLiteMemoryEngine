@@ -93,13 +93,14 @@ ORDER BY entity_id",
     }
 
     /// <summary>SQLite 공통: 읽기 전용 원본 → :memory: backup 적재, 인덱스 준비, 임시 파일 내보내기.</summary>
-    public abstract class SqliteSessionBase : HotPathSession
+    public abstract partial class SqliteSessionBase : HotPathSession, IColdStore
     {
         protected readonly SQLiteConnection Db;
         protected readonly SqliteHotSql Sql;
         protected readonly bool IsDocument;
         readonly DataShape shape;
         readonly IV2FormatBuilder builder;
+        public DataShape ShapeKind => shape;
 
         public override string Shape => shape.ToString();
 
@@ -116,6 +117,7 @@ ORDER BY entity_id",
             try
             {
                 Backup(dbPath, Db.Handle);
+                Complexity = (DataComplexity)Enum.Parse(typeof(DataComplexity), Db.ExecuteScalar<string>("SELECT complexity FROM v2_artifact_meta WHERE id=1"));
                 HydrationMs = Ms(t);
                 t = Stopwatch.GetTimestamp();
                 Db.Execute("PRAGMA foreign_keys = ON");
@@ -232,7 +234,7 @@ ORDER BY entity_id",
     // =====================================================================
 
     /// <summary>준비된 문장 하나. 사용 후 항상 reset·clear_bindings 한다.</summary>
-    sealed class NativeStatement : IDisposable
+    sealed partial class NativeStatement : IDisposable
     {
         readonly sqlite3 db;
         readonly sqlite3_stmt stmt;
@@ -275,7 +277,7 @@ ORDER BY entity_id",
         public void Dispose() => raw.sqlite3_finalize(stmt);
     }
 
-    public sealed class SqliteNativeSession : SqliteSessionBase
+    public sealed partial class SqliteNativeSession : SqliteSessionBase
     {
         NativeStatement hp, damage, setPos, stats, mainHand, exists, range, begin, commit, rollback;
         NativeStatement statusDec, statusDel, statusFind, statusSet, statusRemove, cooldownFind, cooldownSet;
@@ -504,6 +506,8 @@ ORDER BY entity_id",
         {
             foreach (var s in all) s.Dispose();
             all.Clear();
+            foreach (var s in coldCache.Values) s.Dispose();
+            coldCache.Clear();
             base.Dispose();
         }
     }
@@ -512,7 +516,7 @@ ORDER BY entity_id",
     // SQLite ORM: :memory: + sqlite-net Query/Execute/DTO
     // =====================================================================
 
-    public sealed class SqliteOrmSession : SqliteSessionBase
+    public sealed partial class SqliteOrmSession : SqliteSessionBase
     {
         sealed class HpDto { public int Hp { get; set; } }
         sealed class DamageDto { public int Hp { get; set; } public bool Alive { get; set; } }

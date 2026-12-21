@@ -9,7 +9,7 @@
 | 데이터 스키마 버전 | V2 |
 | 연구 우선순위 | B → C → A |
 | 주요 개발 환경 | Unity / C# |
-| 문서 상태 | Phase 0~3.6 구현·검증 완료. Phase 3.7은 Seed 42 데이터셋 133/144개 발행·재개방 검증 통과, 전수 검증 미완료. Phase 4 Hot-Path 구현 및 S100·S1K 측정 조건 집중 회귀 검증 통과 |
+| 문서 상태 | Phase 0~3.6 구현·검증 완료. Phase 3.7은 Seed 42 데이터셋 133/144개 발행·재개방 검증 통과, 전수 검증 미완료. Phase 4 Hot-Path 구현 및 S100·S1K 측정 조건 집중 회귀 검증 통과. Phase 5 Cold/Mixed 구현 및 S100·S1K 검수 보완 집중 회귀 검증 통과 |
 | 검증 환경 | Unity 6000.3.14f1 Editor 배치 |
 | 주요 사용 대상 | 개발자, Codex, Claude Code |
 
@@ -1721,6 +1721,18 @@ S100K 메모리 증적은 쓰기 0/36개, 재개방 25/36개다. 재개방 구�
 
 - 최종 상태 검증
 
+### Cold-Path·Mixed-Path 구현 및 검수 보완
+
+- 구현 진입점 `ResearchBPhase5Validation.RunPhase5`. 공통 Cold 명령(B-C01~10, Mixed HP/MP용 M01), Trace 및 PerTick 트랜잭션을 기존 11개 비교 경로에 연결했다. `ColdPathWorkload.cs`, `MixedPathWorkload.cs`, `ColdPath.Collection.cs`, `ColdPath.Optimized.cs`, `ColdPath.Sqlite.cs`, `ColdPath.LiteDb.cs`에서 실제 세션별 저장 상태를 조회·변경하고 기존 Hot-Path 및 Canonical 역변환을 재사용한다.
+- C1~C3 지원 범위는 실제 세션 진입점에서도 강제하며 미지원 Cold 요청은 `Unsupported`와 무변경으로 처리한다. C1의 C09 검증 스크립트에서 C2 전용 C03/H05 요청을 제거했다.
+- C02는 실제 Name 원문과 네 개의 정수 필드(ItemId, Rarity, RequiredLevel, Price)를 반환한다. 검증 결과의 문자열을 길이 및 UTF-16 코드 단위로 손실 없이 비교한다. C10은 CurrentTick Int64(결과 V2/V3 low/high) 및 CurrentTurn Int32(V4)를 반환한다.
+- Cold 측정은 매 반복 원본 초기 상태로 세션을 독립 재적재하고, 준비 명령 뒤 실제 연산을 시간 측정한다. SQLite Native는 동일 측정 연결에서 필요한 SQL을 사전 실행·롤백해 statement 캐시를 준비한다. 반복별 초기/최종 Canonical 해시와 실제 측정 중 준비된 statement 수를 기록한다. Mixed에도 사전 준비·롤백을 적용하되 정상 측정 틱은 연속 상태로 유지한다. 이전의 연속 Cold 쓰기 측정치는 수정 이전 조건의 기록이다.
+- C3의 임시 계약 fixture에는 FNV-1a 충돌 이름 `costarring`/`liquid`, Int32 범위를 초과한 Tick 및 Turn 7, 동일 퀘스트의 다중 보상을 구성한다. 실제 6개 저장 조합으로 쓰고 재개방해 원문 이름·월드 값, 첫 보상 지급 후 강제 실패의 해시 복원, 재시도 후 다중 보상 및 카운터, 중복 지급 차단을 확인한다. fixture는 실험 출력 경로에만 기록한다.
+- 집중 회귀 프로파일은 `-sme5Mode Regression -sme5Scales S100,S1K -sme5Complexities C1_Low,C3_High`을 사용한다. C1 미지원 요청과 C3 계약 fixture를 검증하고, 독립 Cold 반복 및 Native 준비 경계에 대한 짧은 대표 측정을 수행한다. Phase 6 및 장시간 전수 배치는 이 검증 범위에서 제외한다.
+- 보완 후 Unity 6000.3.14f1 격리 Editor 배치(2026-12-22, 종료 코드 0)는 S100 49개·S1K 49개, 총 **98개 통과·실패 0개**. 각 Scale의 C1 미지원 요청 및 C3 계약 fixture는 11개 경로씩 통과했다. C03 독립 반복은 7개 대표 경로에서 동일 명령 2회씩 실행해 반복별 초기 및 최종 Canonical 해시와 신규 InstanceId가 일치했고 Native의 측정 중 statement 준비 수는 0이었다. Mixed 준비 회귀는 Collection 및 SQLite Native 3 Shape에서 100명령/1틱을 실행해 결과·최종 해시 일치 및 측정 중 Native 준비 0건을 확인했다.
+- 증적: `Temp/Phase5Fix-20261222/RegressionReports/20261221T181653Z-51b12d/phase5-report.json`, `phase5-report.md`, `phase5.log`, 상위 `unity.log`. 수정 전 Phase 5의 S100 `Verify` 162개, S100 `Both` 501개, 계속 진행되던 S1K/C3 `Both` 294개(각 실패 0개) 보고는 `C:\SME5\report`에 보존한다. 수정 후 전체 Cold/Mixed 성능 행렬과 Phase 4 전수 배치를 다시 측정하지 않았으며, 이전 성능값을 수정 후 조건의 실측값으로 취급하지 않는다.
+- 보존 검증: Phase 5 착수 전 SHA-256 목록과 비교한 StreamingAssets V1 1,128개·V2 698개 파일의 변경·누락 0건. 기존 A안 소스 및 V2 생성기·Builder 변경 0건. 신규 Phase 5 소스의 `.meta` 파일도 Unity에서 생성됐다.
+
 ## Phase 6 — 연구 C안
 
 우선순위: P1
@@ -1974,4 +1986,4 @@ Phase 0~3.6에서 검증한 데이터 기반을 사용해 요청된 단계만 �
 
 # 설계 검증 상태
 
-이 문서는 Phase 0~3.6의 구현 계약, Phase 3.7의 진행 상황, Phase 4의 구현·검증 결과 및 Phase 5~8 계획을 기록한다. Unity Editor의 데이터 배치 결과와 실행 범위는 §16.5 및 Phase 4 구현 기록에 있다. 워크로드 비율, 기본 측정 횟수, 프레임 예산은 후속 벤치마크의 설정과 목표다.
+이 문서는 Phase 0~3.6의 구현 계약, Phase 3.7의 진행 상황, Phase 4~5의 구현·검증 결과 및 Phase 6~8 계획을 기록한다. Unity Editor의 데이터 배치 결과와 실행 범위는 §16.5 및 Phase 4~5 구현 기록에 있다. 워크로드 비율, 기본 측정 횟수, 프레임 예산은 후속 벤치마크의 설정과 목표다.

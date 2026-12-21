@@ -12,7 +12,7 @@ namespace SQLiteMemoryEngine.ResearchB
     /// LiteDB 공통: 발행 파일 바이트를 확장 가능한 MemoryStream에 복사하고, 로그도 별도 MemoryStream에 둔다.
     /// 연산은 실제 컬렉션의 BSON 문서에서 실행하며 Canonical 객체에 위임하지 않는다.
     /// </summary>
-    public abstract class LiteDbSessionBase : HotPathSession
+    public abstract partial class LiteDbSessionBase : HotPathSession, IColdStore
     {
         protected const string ZoneIndexName = "p4_ix_zone";
 
@@ -38,6 +38,7 @@ namespace SQLiteMemoryEngine.ResearchB
             data.Position = 0;
             log = new MemoryStream();
             Db = new LiteDatabase(data, null, log);
+            Complexity = (DataComplexity)Enum.Parse(typeof(DataComplexity), Db.GetCollection(DocumentMapper.ArtifactMetaCollection).FindById(1)["complexity"].AsString);
             HydrationMs = Ms(t);
 
             t = Stopwatch.GetTimestamp();
@@ -142,7 +143,7 @@ namespace SQLiteMemoryEngine.ResearchB
     }
 
     /// <summary>LiteDB Relational·Sparse: 모델별 평면 컬렉션 (Sparse Entity 문서의 attributes는 문서 전체 갱신으로 보존된다).</summary>
-    public sealed class LiteDbFlatSession : LiteDbSessionBase
+    public sealed partial class LiteDbFlatSession : LiteDbSessionBase
     {
         readonly ILiteCollection<BsonDocument> entities, transforms, inventory, equipment, statuses, skills;
 
@@ -303,7 +304,7 @@ namespace SQLiteMemoryEngine.ResearchB
     }
 
     /// <summary>LiteDB Document: Entity 루트 문서의 중첩 stats·transform·배열을 직접 갱신한다.</summary>
-    public sealed class LiteDbDocumentSession : LiteDbSessionBase
+    public sealed partial class LiteDbDocumentSession : LiteDbSessionBase
     {
         readonly ILiteCollection<BsonDocument> entities;
 

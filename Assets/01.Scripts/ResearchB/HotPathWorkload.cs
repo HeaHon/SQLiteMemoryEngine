@@ -104,11 +104,13 @@ namespace SQLiteMemoryEngine.ResearchB
         public const int ScalarCount = 9;
         public int Status, V0, V1, V2, V3, V4, V5, V6, V7;
         public readonly List<int> Items = new List<int>(1024);
+        public readonly List<string> Names = new List<string>(); // C02 결과의 원문 Name, Items 행과 동일 순서.
 
         public void Clear()
         {
             Status = V0 = V1 = V2 = V3 = V4 = V5 = V6 = V7 = 0;
             Items.Clear();
+            Names.Clear();
         }
 
         /// <summary>미리 확보한 평면 버퍼에 결과를 이어 쓴다 (측정 구간 밖).</summary>
@@ -118,6 +120,16 @@ namespace SQLiteMemoryEngine.ResearchB
             store.Add(V4); store.Add(V5); store.Add(V6); store.Add(V7);
             store.Add(Items.Count);
             for (int i = 0; i < Items.Count; i++) store.Add(Items[i]);
+            // 기존 Hot 결과 형식은 유지하고, Cold 문자열은 길이와 UTF-16 코드 단위로 손실 없이 대조한다.
+            if (Names.Count > 0)
+            {
+                store.Add(Names.Count);
+                foreach (string name in Names)
+                {
+                    store.Add(name.Length);
+                    foreach (char ch in name) store.Add(ch);
+                }
+            }
         }
     }
 

@@ -17,12 +17,43 @@ namespace SQLiteMemoryEngine.ResearchB
 
         public abstract string Engine { get; }
         public abstract string Shape { get; }
+        public DataComplexity Complexity { get; protected set; }
         public double HydrationMs { get; protected set; }
         public double PrepareMs { get; protected set; }
+
+        // ---- Phase 5: 틱 단위 원자 트랜잭션과 Cold 진입점 ----
+        public bool InTick { get; private set; }
+
+        public void BeginTick()
+        {
+            if (InTick) throw new InvalidOperationException("틱이 이미 열려 있음");
+            ((IColdStore)this).BeginUnit();
+            InTick = true;
+        }
+
+        /// <summary>성공 틱: CurrentTick을 정확히 1 올리고 커밋한다.</summary>
+        public void CommitTick()
+        {
+            if (!InTick) throw new InvalidOperationException("열린 틱 없음");
+            var store = (IColdStore)this;
+            try { store.AdvanceTick(); store.CommitUnit(); }
+            catch { InTick = false; try { store.RollbackUnit(); } catch { } throw; }
+            InTick = false;
+        }
+
+        public void RollbackTick()
+        {
+            if (!InTick) return;
+            InTick = false;
+            ((IColdStore)this).RollbackUnit();
+        }
+
+        public void ExecuteCold(in ColdCommand c, HotResult r) => ColdLogic.Run((IColdStore)this, c, r);
 
         public void Execute(in HotCommand c, HotWorkload w, HotResult r)
         {
             r.Clear();
+            if (InTick && (c.Op == HotOp.H08 || c.Op == HotOp.H10)) throw new InvalidOperationException("H08/H10은 자체 트랜잭션을 소유하므로 열린 틱 안에서 실행할 수 없음");
             switch (c.Op)
             {
                 case HotOp.H01: GetHp(c.EntityId, r); break;
@@ -97,7 +128,7 @@ namespace SQLiteMemoryEngine.ResearchB
     /// 기준 C# 구현. 모델별 Dictionary(기본 키)와 Zone → Transform 목록(보조 인덱스)을 쓰고, 조회·정렬은 LINQ로 한다.
     /// 원자 단위(H08·H10)는 변경 전 값을 기록해 실패 시 복구한다.
     /// </summary>
-    public sealed class CollectionSession : HotPathSession
+    public sealed partial class CollectionSession : HotPathSession, IColdStore
     {
         readonly DataComplexity complexity;
         readonly MasterData master;
@@ -120,7 +151,7 @@ namespace SQLiteMemoryEngine.ResearchB
         public CollectionSession(CanonicalDataSet source)
         {
             long t = Stopwatch.GetTimestamp();
-            complexity = source.Complexity;
+            Complexity = complexity = source.Complexity;
             master = source.Master;
             runtime = CanonicalClone.Runtime(source.Runtime);
             HydrationMs = Ms(t);
@@ -136,6 +167,7 @@ namespace SQLiteMemoryEngine.ResearchB
             effects = master.EffectDefinitions.ToDictionary(x => x.EffectId);
             linksByItem = master.ItemEffectLinks.ToLookup(x => x.ItemId);
             zones = runtime.Transforms.GroupBy(x => x.ZoneId).ToDictionary(g => g.Key, g => g.ToList());
+            InitCold();
             PrepareMs = Ms(t);
         }
 
@@ -148,6 +180,7 @@ namespace SQLiteMemoryEngine.ResearchB
         protected override void ApplyDamage(int entityId, int amount, HotResult r)
         {
             if (!entities.TryGetValue(entityId, out var e)) return;
+            if (journal != null) { int oh = e.CurrentHp; bool oa = e.IsAlive; journal.Add(() => { e.CurrentHp = oh; e.IsAlive = oa; }); }
             Damage(e, amount);
             r.Status = HotCode.Ok; r.V0 = e.CurrentHp; r.V1 = e.IsAlive ? 1 : 0;
         }
@@ -162,6 +195,7 @@ namespace SQLiteMemoryEngine.ResearchB
         protected override void SetPosition(int entityId, float x, float y, HotResult r)
         {
             if (!transforms.TryGetValue(entityId, out var t)) return;
+            if (journal != null) { float ox = t.PosX, oy = t.PosY; journal.Add(() => { t.PosX = ox; t.PosY = oy; }); }
             t.PosX = x; t.PosY = y;
             r.Status = HotCode.Ok;
         }
@@ -197,6 +231,7 @@ namespace SQLiteMemoryEngine.ResearchB
 
         void Tick(StatusInstance s, HotResult r)
         {
+            if (journal != null) { int rem = s.RemainingTicks; bool last = rem <= 1; journal.Add(() => { s.RemainingTicks = rem; if (last) statuses[s.InstanceId] = s; }); }
             if (s.RemainingTicks > 1)
             {
                 s.RemainingTicks--;
@@ -212,6 +247,7 @@ namespace SQLiteMemoryEngine.ResearchB
         protected override void TickCooldown(int entityId, int skillId, HotResult r)
         {
             if (!skills.TryGetValue((entityId, skillId), out var k)) return;
+            if (journal != null) { int oc = k.RemainingCooldown; journal.Add(() => k.RemainingCooldown = oc); }
             if (k.RemainingCooldown > 0) k.RemainingCooldown--;
             r.Status = HotCode.Ok; r.V0 = k.RemainingCooldown;
         }
@@ -274,14 +310,7 @@ namespace SQLiteMemoryEngine.ResearchB
             return true;
         }
 
-        public override CanonicalDataSet ExportState(string scratchDirectory)
-        {
-            var c = CanonicalClone.Runtime(runtime);
-            // 상태이상은 제거가 반영된 Dictionary를 기준으로 다시 만든다.
-            c.Statuses.Clear();
-            foreach (var s in statuses.Values.OrderBy(s => s.InstanceId)) c.Statuses.Add(new StatusInstance(s.InstanceId, s.EntityId, s.StatusId, s.Stacks, s.RemainingTicks));
-            return new CanonicalDataSet(complexity, master, c);
-        }
+        public override CanonicalDataSet ExportState(string scratchDirectory) => ExportCold();
 
         public override void Dispose() { }
     }
@@ -294,25 +323,30 @@ namespace SQLiteMemoryEngine.ResearchB
     /// 열 배열(SoA)과 ID → 슬롯 Dictionary, Zone별 EntityId 오름차순 슬롯 배열, 아이템별 효과 배열을 준비해 두고
     /// 반복문으로 처리한다. 측정 구간에서 컬렉션을 새로 만들지 않는다.
     /// </summary>
-    public sealed class OptimizedCollectionSession : HotPathSession
+    public sealed partial class OptimizedCollectionSession : HotPathSession, IColdStore
     {
         readonly DataComplexity complexity;
         readonly MasterData master;
         readonly RuntimeData runtime; // 변경하지 않는 모델의 내보내기용 복제본
 
         readonly Dictionary<int, int> entitySlot;
-        readonly int[] eId, eLevel, eHp, eMaxHp, eMp, eMaxMp, eAtk, eDef, eMainHand;
-        readonly bool[] eAlive, tHas;
-        readonly float[] tX, tY;
-        readonly Dictionary<int, int[]> zoneSlots;
+        int[] eId, eLevel, eHp, eMaxHp, eMp, eMaxMp, eAtk, eDef, eMainHand, eBody, eDefinition, eType, tZone;
+        bool[] eAlive, tHas, eLive;
+        float[] tX, tY, tZ;
+        int nE; // 사용 중인 Entity 슬롯 수 (삭제 슬롯 포함)
+        readonly Dictionary<int, List<int>> zoneSlots; // EntityId 오름차순 슬롯 목록 (새 Id는 항상 더 크므로 끝에 추가)
         readonly Dictionary<int, int> invSlot;
-        readonly int[] invOwner, invItem, invDur;
+        int[] invOwner, invItem, invDur, invQty;
+        bool[] invLive;
+        int nInv;
         readonly Dictionary<int, int[]> itemEffects; // (EffectId, EffectType, Value) × EffectId 오름차순
         readonly Dictionary<int, int> statusSlot;
-        readonly int[] sEntity, sRemain;
-        readonly bool[] sLive;
+        int[] sEntity, sRemain, sStatus, sStacks;
+        bool[] sLive;
+        int nSt;
         readonly Dictionary<long, int> skillSlot;
-        readonly int[] kCd;
+        int[] kCd, kEntity, kSkill;
+        bool[] kLive;
         readonly int[] undoSlot;
         readonly float[] undoX, undoY;
 
@@ -322,7 +356,7 @@ namespace SQLiteMemoryEngine.ResearchB
         public OptimizedCollectionSession(CanonicalDataSet source)
         {
             long t = Stopwatch.GetTimestamp();
-            complexity = source.Complexity;
+            Complexity = complexity = source.Complexity;
             master = source.Master;
             runtime = CanonicalClone.Runtime(source.Runtime);
             var r = runtime;
@@ -331,55 +365,60 @@ namespace SQLiteMemoryEngine.ResearchB
             eId = new int[n]; eLevel = new int[n]; eHp = new int[n]; eMaxHp = new int[n]; eMp = new int[n]; eMaxMp = new int[n];
             eAtk = new int[n]; eDef = new int[n]; eMainHand = new int[n]; eAlive = new bool[n];
             tHas = new bool[n]; tX = new float[n]; tY = new float[n];
+            eBody = new int[n]; eDefinition = new int[n]; eType = new int[n]; tZone = new int[n]; tZ = new float[n]; eLive = new bool[n]; nE = n;
             for (int i = 0; i < n; i++)
             {
                 var e = r.Entities[i];
                 entitySlot.Add(e.EntityId, i);
                 eId[i] = e.EntityId; eLevel[i] = e.Level; eHp[i] = e.CurrentHp; eMaxHp[i] = e.MaxHp; eMp[i] = e.CurrentMp; eMaxMp[i] = e.MaxMp;
-                eAtk[i] = e.Attack; eDef[i] = e.Defense; eAlive[i] = e.IsAlive;
+                eAtk[i] = e.Attack; eDef[i] = e.Defense; eAlive[i] = e.IsAlive; eDefinition[i] = e.DefinitionId; eType[i] = (int)e.EntityType; eLive[i] = true;
             }
             foreach (var x in r.Transforms)
             {
                 int s = entitySlot[x.EntityId];
-                tHas[s] = true; tX[s] = x.PosX; tY[s] = x.PosY;
+                tHas[s] = true; tX[s] = x.PosX; tY[s] = x.PosY; tZ[s] = x.PosZ; tZone[s] = x.ZoneId;
             }
             int m = r.Inventory.Count;
             invSlot = new Dictionary<int, int>(m);
-            invOwner = new int[m]; invItem = new int[m]; invDur = new int[m];
+            invOwner = new int[m]; invItem = new int[m]; invDur = new int[m]; invQty = new int[m]; invLive = new bool[m]; nInv = m;
             for (int i = 0; i < m; i++)
             {
                 var x = r.Inventory[i];
                 invSlot.Add(x.InstanceId, i);
-                invOwner[i] = x.OwnerId; invItem[i] = x.ItemId; invDur[i] = x.Durability;
+                invOwner[i] = x.OwnerId; invItem[i] = x.ItemId; invDur[i] = x.Durability; invQty[i] = x.Quantity; invLive[i] = true;
             }
             int k = r.Statuses.Count;
             statusSlot = new Dictionary<int, int>(k);
-            sEntity = new int[k]; sRemain = new int[k]; sLive = new bool[k];
+            sEntity = new int[k]; sRemain = new int[k]; sLive = new bool[k]; sStatus = new int[k]; sStacks = new int[k]; nSt = k;
             for (int i = 0; i < k; i++)
             {
                 var x = r.Statuses[i];
                 statusSlot.Add(x.InstanceId, i);
-                sEntity[i] = x.EntityId; sRemain[i] = x.RemainingTicks; sLive[i] = true;
+                sEntity[i] = x.EntityId; sRemain[i] = x.RemainingTicks; sLive[i] = true; sStatus[i] = x.StatusId; sStacks[i] = x.Stacks;
             }
             int q = r.Skills.Count;
             skillSlot = new Dictionary<long, int>(q);
-            kCd = new int[q];
+            kCd = new int[q]; kEntity = new int[q]; kSkill = new int[q]; kLive = new bool[q];
             for (int i = 0; i < q; i++)
             {
                 skillSlot.Add(SkillKey(r.Skills[i].EntityId, r.Skills[i].SkillId), i);
-                kCd[i] = r.Skills[i].RemainingCooldown;
+                kCd[i] = r.Skills[i].RemainingCooldown; kEntity[i] = r.Skills[i].EntityId; kSkill[i] = r.Skills[i].SkillId; kLive[i] = true;
             }
             HydrationMs = Ms(t);
 
             t = Stopwatch.GetTimestamp();
             foreach (var x in r.Equipment)
-                if (x.SlotType == SlotType.MainHand) eMainHand[entitySlot[x.EntityId]] = x.InstanceId;
+            {
+                if (x.SlotType == SlotType.MainHand) eMainHand[entitySlot[x.EntityId]] = x.InstanceId; else eBody[entitySlot[x.EntityId]] = x.InstanceId;
+                equipped.Add(x.InstanceId);
+            }
             zoneSlots = r.Transforms.GroupBy(x => x.ZoneId)
-                .ToDictionary(g => g.Key, g => g.OrderBy(x => x.EntityId).Select(x => entitySlot[x.EntityId]).ToArray());
+                .ToDictionary(g => g.Key, g => g.OrderBy(x => x.EntityId).Select(x => entitySlot[x.EntityId]).ToList());
             var effectById = master.EffectDefinitions.ToDictionary(x => x.EffectId);
             itemEffects = master.ItemEffectLinks.GroupBy(x => x.ItemId).ToDictionary(g => g.Key,
                 g => g.OrderBy(x => x.EffectId).SelectMany(x => new[] { x.EffectId, (int)effectById[x.EffectId].EffectType, effectById[x.EffectId].Value }).ToArray());
             undoSlot = new int[256]; undoX = new float[256]; undoY = new float[256];
+            InitCold();
             PrepareMs = Ms(t);
         }
 
@@ -401,6 +440,7 @@ namespace SQLiteMemoryEngine.ResearchB
         protected override void ApplyDamage(int entityId, int amount, HotResult r)
         {
             if (!entitySlot.TryGetValue(entityId, out int s)) return;
+            if (journal != null) { int oh = eHp[s]; bool oa = eAlive[s]; journal.Add(() => { eHp[s] = oh; eAlive[s] = oa; }); }
             Damage(s, amount);
             r.Status = HotCode.Ok; r.V0 = eHp[s]; r.V1 = eAlive[s] ? 1 : 0;
         }
@@ -408,6 +448,7 @@ namespace SQLiteMemoryEngine.ResearchB
         protected override void SetPosition(int entityId, float x, float y, HotResult r)
         {
             if (!entitySlot.TryGetValue(entityId, out int s) || !tHas[s]) return;
+            if (journal != null) { float ox = tX[s], oy = tY[s]; journal.Add(() => { tX[s] = ox; tY[s] = oy; }); }
             tX[s] = x; tY[s] = y;
             r.Status = HotCode.Ok;
         }
@@ -437,6 +478,7 @@ namespace SQLiteMemoryEngine.ResearchB
 
         void Tick(int instanceId, int s, HotResult r)
         {
+            if (journal != null) { int rem = sRemain[s]; journal.Add(() => { sRemain[s] = rem; if (!sLive[s]) { sLive[s] = true; statusSlot[instanceId] = s; } }); }
             if (sRemain[s] > 1)
             {
                 sRemain[s]--;
@@ -453,6 +495,7 @@ namespace SQLiteMemoryEngine.ResearchB
         protected override void TickCooldown(int entityId, int skillId, HotResult r)
         {
             if (!skillSlot.TryGetValue(SkillKey(entityId, skillId), out int s)) return;
+            if (journal != null) { int oc = kCd[s]; journal.Add(() => kCd[s] = oc); }
             if (kCd[s] > 0) kCd[s]--;
             r.Status = HotCode.Ok; r.V0 = kCd[s];
         }
@@ -478,7 +521,7 @@ namespace SQLiteMemoryEngine.ResearchB
         {
             r.Status = HotCode.Ok;
             if (!zoneSlots.TryGetValue(zoneId, out var slots)) return;
-            for (int i = 0; i < slots.Length; i++)
+            for (int i = 0; i < slots.Count; i++)
             {
                 int s = slots[i];
                 float x = tX[s], y = tY[s];
@@ -519,28 +562,7 @@ namespace SQLiteMemoryEngine.ResearchB
             return true;
         }
 
-        public override CanonicalDataSet ExportState(string scratchDirectory)
-        {
-            var c = CanonicalClone.Runtime(runtime);
-            for (int i = 0; i < c.Entities.Count; i++)
-            {
-                var e = c.Entities[i];
-                int s = entitySlot[e.EntityId];
-                e.CurrentHp = eHp[s]; e.IsAlive = eAlive[s];
-            }
-            foreach (var t in c.Transforms)
-            {
-                int s = entitySlot[t.EntityId];
-                t.PosX = tX[s]; t.PosY = tY[s];
-            }
-            var live = new List<StatusInstance>(c.Statuses.Count);
-            for (int i = 0; i < c.Statuses.Count; i++)
-                if (sLive[i]) { c.Statuses[i].RemainingTicks = sRemain[i]; live.Add(c.Statuses[i]); }
-            c.Statuses.Clear();
-            c.Statuses.AddRange(live);
-            for (int i = 0; i < c.Skills.Count; i++) c.Skills[i].RemainingCooldown = kCd[i];
-            return new CanonicalDataSet(complexity, master, c);
-        }
+        public override CanonicalDataSet ExportState(string scratchDirectory) => ExportCold();
 
         public override void Dispose() { }
     }
