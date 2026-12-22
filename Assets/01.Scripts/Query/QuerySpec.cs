@@ -49,6 +49,8 @@ public sealed class QueryJoin
 public sealed class QuerySpec
 {
     public string OriginalSql { get; internal set; }
+    /// <summary>V2 Master 조회 계획(ResearchA.MQuery). V1 경로는 사용하지 않는다(null).</summary>
+    public object V2Plan { get; set; }
     public string Table { get; internal set; }
     public string Alias { get; internal set; }
     public bool SelectAll { get; internal set; }

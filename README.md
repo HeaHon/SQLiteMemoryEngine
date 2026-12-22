@@ -1,204 +1,351 @@
 # SQLiteMemoryEngine
-SQLite In-Memory DB 및 로컬 스토리지 엔진 기반 게임 데이터 아키텍처 연구
 
----
+**로컬 인메모리 DB 기반 게임 데이터 관리 아키텍처의 실용성 및 성능 검증 연구**
 
-## 1. DB 명명 및 경로 규칙 (Standard Naming Convention)
+Unity/C# 게임의 데이터 조회·런타임 상태 변경·저장 복구를 SQLite `:memory:` 등의 DB에서 직접 수행하고, 기존 C# 컬렉션과 동일한 데이터 및 연산을 비교한다.
 
-실험용 데이터셋 파일 이름만 보고도 **[용도]**, **[데이터 양]**, **[복잡도 레벨]**, **[데이터 형태]** 를 즉시 식별할 수 있도록 아래 표준 규격을 따릅니다.
+[연구 설계](#연구-설계) · [비교군](#실험-대상-및-비교군) · [데이터 체계](#데이터-체계) · [최신 결과](#최신-실험-환경-및-결과) · [실행 방법](#실행-및-결과-확인) · [연구 한계](#현재-프로젝트의-문제점과-연구-한계)
 
-### 명명 포맷 (Naming Pattern)
+## 연구 결과 요약
 
-* **파일명:** `GameData_[Scale]_[Complexity]_[Shape].[ext]`
-* **저장 경로:** `StreamingAssets/[Format]/[Shape]/[Scale]/GameData_[Scale]_[Complexity]_[Shape].[ext]`
-  * *RocksDB는 디렉토리 단위(`GameData_[Scale]_[Complexity]_[Shape]/`)로 저장*
+![최신 Standalone 검증 결과: 299개 중 210개 통과, Fail 0, 미완료 89. A 57/57, B 116/168, C 37/74. S100 Mixed P95: Collection 0.0258ms, OptimizedCollection 0.0186ms, SQLite Native 0.4370ms, LiteDB 16.4447ms.](Docs/figures/benchmark-summary.svg)
 
-### 구성 요소 명세 (Specification)
+> SQLite Native의 대표 런타임 혼합 틱은 P95 0.4370ms를 기록해 소규모 데이터 중심 게임에서 DB 원본 상태 관리의 가능성을 보여준다. 최신 실행에서는 전체 299개 조합 중 210개가 통과했으며 89개는 300초 시간 예산으로 미완료됐다.
 
-#### 1. 데이터 양 (Data Scale)
-| 식별자 | 기준 건수 | 비고 |
-| :--- | :--- | :--- |
-| **`S100`** | ~100건 | 극소규모 테스트 / 단위 실험 |
-| **`S1K`** | ~1,000건 (1K) | 소규모 테스트 |
-| **`S10K`** | ~10,000건 (10K) | 중규모 성능 테스트 |
-| **`S100K`** | ~100,000건 (100K) | 대규모 벤치마크 테스트 |
+측정 기준은 2026-12-22(UTC) 최신 Standalone Run `20261222T153040Z-da4fb8`이다. [상세 검증 결과](#최신-실험-환경-및-결과)에서 각 연구의 수행 범위와 조건을 확인할 수 있다.
 
-#### 2. 데이터 복잡도 (Data Complexity)
-| 식별자 | 정의 | 특징 및 조건 |
-| :--- | :--- | :--- |
-| **`C1_Low`** | 단순 구조 | 단일/단순 엔티티, 참조 깊이 0~1 |
-| **`C2_Mid`** | 중간 연관 구조 | 1:N / N:M 매핑, 2~3개 관계 탐색(JOIN/중첩), 참조 깊이 2 |
-| **`C3_High`** | 고복잡도 구조 | 다중 FK(거미줄) 또는 3단계 이상 깊은 중첩, 팬아웃 유발, 참조 깊이 3 이상 |
+## 연구 설계
 
-#### 3. 데이터 형태 (Data Shape)
-SQL과 NoSQL의 구조적 유불리를 공정하게 대조하기 위해 동일한 `Scale × Complexity` 축 위에 3가지 데이터 형태를 분리합니다.
+아이템, 캐릭터, 인벤토리, 퀘스트처럼 관계가 있는 상태를 C# 컬렉션에서 직접 관리할 경우 검색·관계 탐색·복합 갱신·복구 로직도 게임 코드에서 처리해야 한다. 이 연구는 게임 상태의 단일 원본을 로컬 인메모리 DB가 관리하도록 구성하고 성능과 정합성을 검증한다.
 
-| 식별자 | 구조 유형 | 특징 및 대조 목적 |
-| :--- | :--- | :--- |
-| **`Relational`** | 정규화 관계형 | 엔티티별 평면 테이블 분리 + FK 연결 (SQL RDB 유리) |
-| **`Document`** | 비정규화 중첩 문서형 | 루트 문서 내부에 하위 배열/객체 임베딩 (Document NoSQL 유리) |
-| **`Sparse`** | 가변/다형성 스키마형 | 타입별 상이한 동적 속성을 `Dictionary`로 보유 (Schema-less NoSQL 유리) |
+```mermaid
+flowchart LR
+    Game[Unity 게임 로직] <--> DB[(Local In-Memory DB)]
+    DB --> A[Master 조회]
+    DB --> B[Runtime 상태 관리]
+    DB --> C[트랜잭션 · 이력 복구]
+    C <--> Disk[파일 저장 및 로드]
+```
 
-### 파일명 예시 (Examples)
+**연구 우선순위는 B → C → A**이다.
 
-* `GameData_S100_C1_Low_Relational.db` : 100건 규모의 단순 정규화 관계형 DB
-* `GameData_S10K_C2_Mid_Document.db` : 10,000건 규모의 2단계 중첩 문서형 DB
-* `GameData_S100K_C3_High_Sparse.db` : 100,000건 규모의 고복잡도 가변 스키마 DB
+| 연구 | 목적 | 실험 연산 |
+| --- | --- | --- |
+| **A — Master Data** | 적재·조회 | 검색·관계 탐색·집계 |
+| **B — Runtime State** | 실시간 상태 관리 | Hot·Cold·Mixed-Path |
+| **C — Save & Recovery** | 저장·복구 | 롤백·이력·Save/Load |
 
----
+**A**는 기존 V1 `QuerySpec`/Bulk Load 및 V2 Canonical Master 조회를 사용한다. 전체 적재, PK·범위·조건 검색, 관계 탐색, 정렬, Projection, 집계의 반환 결과와 MasterHash를 검증한다. V2는 A-01~09 및 타입·누락 검증용 A-10 fixture를 제공한다.
 
-## 2. 데이터 모델 구조 상세 (Data Models)
+**B**는 핵심 연구이며 Hot-Path 10종, Cold-Path 10종 및 Mixed-Path 틱·트랜잭션을 검증한다. HP/MP·이동·배치 변경·인벤토리·장비·퀘스트 등을 실제로 실행한다. SQLite는 `:memory:`, LiteDB는 `MemoryStream`을 사용하고 동일 명령 Trace를 각 엔진에서 수행한다. 초기 적재 비용과 상태 해시는 순수 연산 측정에서 분리한다.
 
-### 2.1 `RelDataModels` — 정규화 관계형 (SQL 유리)
-중복을 제거하고 엔티티를 테이블 단위로 분리해 외래키(FK)로 연결한 표준 RDB 모델입니다.
+**C**는 미커밋 롤백, 커밋 이력 기록, Undo/Redo, Restore, 분기를 검증한다. C# Journal/DeepCopy/Command/Delta, SQLite SAVEPOINT/Snapshot/ChangeLog, LiteDB Transaction/History의 실제 복구 상태를 해시로 확인한다. StateOnly·WithHistory·SQLite NativeBackup 저장 및 재개방 비용도 측정한다.
 
-| 복잡도 | 포함된 테이블 (`Rel*`) | 관계 구조 |
-| :--- | :--- | :--- |
-| **`C1_Low`** | `RelMasterItem_C1`, `RelRuntimeCharacter_C1` | 독립 단일 테이블 2종 |
-| **`C2_Mid`** | `RelMasterItem_C2`, `RelItemTag_C2`, `RelRuntimeCharacter_C2`, `RelRuntimeInventory_C2` | 아이템–태그(1:N), 캐릭터–인벤토리–아이템(3테이블 JOIN) |
-| **`C3_High`** | `RelSystemUser_C3`, `RelRuntimeCharacter_C3`, `RelRuntimeInventory_C3`, `RelMasterItem_C3`, `RelItemEffectLink_C3`, `RelMasterEffect_C3` | 유저 → 캐릭터 → 인벤토리 → 아이템 ↔ 이펙트 (6테이블 거미줄 FK) |
+## 실험 대상 및 비교군
 
-### 2.2 `DocDataModels` — 비정규화 중첩 문서형 (Document NoSQL 유리)
-`RelDataModels`를 비정규화하여, 루트 문서 1건 안에 하위 목록과 참조 정보를 그대로 임베딩한 모델입니다.
+| 구분 | 엔진 | 연구 | 특징 |
+| --- | --- | --- | --- |
+| C# 기준 | Collection | B·C | Dictionary·컬렉션 |
+| C# 최적화 | OptimizedCollection | B·C | 배열·슬롯·키 접근 |
+| 관계형 DB | SQLite Native | A·B·C | C API · Prepared Statement |
+| 관계형 DB | SQLite ORM | A·B·C | SQLite-net ORM |
+| 문서형 DB | LiteDB | A·B·C | BSON · `MemoryStream` |
+| 키-값 DB | RocksDB | A(V1) | KV·프리픽스 키 |
 
-| 복잡도 | 루트 문서 및 중첩 구조 (`Doc*`) | 저장 방식 비교 (`LiteDB` vs `SQLite`) |
-| :--- | :--- | :--- |
-| **`C1_Low`** | `DocItem_C1` (`List<string> tags` 내장) | **LiteDB**: 단일 문서 저장 / **SQLite**: `Doc_Item_C1` + `Doc_Item_Tag_C1` 분해 |
-| **`C2_Mid`** | `DocCharacter_C2` → `List<DocInventoryEntry_C2>` (`tags` 내장) | **LiteDB**: 캐릭터 1건에 인벤토리 임베딩 / **SQLite**: 3개 테이블 분해 |
-| **`C3_High`** | `DocUser_C3` → `List<DocCharacter_C3>` → `List<DocInventoryItem_C3>` → `List<DocEffect_C3>` | **LiteDB**: 유저 1건에 3단 트리 임베딩 / **SQLite**: 4개 테이블 분해 |
+SQLite Native/ORM 및 LiteDB는 A의 V1/V2와 V2의 세 Shape를 지원한다. SQLite의 런타임은 `:memory:`를 사용한다. A V2는 9개 엔진/Shape 경로, B·C는 C# 기준군을 포함한 11개 경로를 지원한다. C는 엔진별 지원 전략을 선택한다. V1 RocksDB는 프리픽스 키와 보조 관계 탐색을 사용한다. FlatBuffers·MessagePack·RawBinary·JSON의 추가 조회 연구는 후속 범위다.
 
-### 2.3 `SparseDataModels` — 가변/다형성 스키마형 (Schema-less NoSQL 유리)
-레코드의 타입(`item_type`, `category`, `event_type`)에 따라 보유 필드 구성이 달라지는 비정형 모델입니다.
+## 데이터 체계
 
-| 복잡도 | 모델 및 가변 필드 (`Sparse*`) | 저장 방식 비교 (`LiteDB`·`RocksDB` vs `SQLite`) |
-| :--- | :--- | :--- |
-| **`C1_Low`** | `SparseItem_C1` (`WEAPON`·`ARMOR`·`CONSUMABLE`·`MATERIAL`별 상이한 `attributes`) | **NoSQL**: BSON/JSON 동적 `Dictionary` 그대로 저장<br>**SQLite**: `Sparse_Item_C1` + `Sparse_Attr` (EAV 패턴) 분해 |
-| **`C2_Mid`** | `SparseEntity_C2` (`HERO`·`MONSTER`·`NPC`별 상이한 `stats`, `metadata`) | **NoSQL**: 동적 딕셔너리 2종 내장<br>**SQLite**: `Sparse_Entity_C2` + `Sparse_Attr` + `Sparse_Meta` 분해 |
-| **`C3_High`** | `SparseEventLog_C3` (`COMBAT`·`GACHA`·`TRADE`·`QUEST`별 상이한 `payload`) | **NoSQL**: JSON 페이로드 + `sparse_ev_by_user_` 프리픽스 키<br>**SQLite**: `Sparse_Event_C3` + `Sparse_Event_Payload` 분해 |
+V1은 `RelDataModels`·`DocDataModels`·`SparseDataModels`를 사용하는 기존 Shape별 조회·적재용 데이터셋이다. V2는 공통 **Canonical Data Model**을 통해 동일한 논리 상태를 엔진별 저장 형태로 매핑한다. DB와 Manifest를 발행한 뒤 실제 파일을 읽기 전용으로 재개방하여 키·타입·참조·건수·SHA-256 해시를 확인한다.
 
----
+```mermaid
+flowchart LR
+    Req[Scale · Complexity · Seed · Distribution] --> Canonical[Canonical Master / Runtime]
+    Canonical --> Mapper[Relational / Document / Sparse Mapper]
+    Mapper --> File[(SQLite / LiteDB)]
+    File --> Check[재개방 · 건수 · 해시 검증]
+```
 
-## 3. 벤치마크 DB 라인업 (Common DB Lineup)
+| Scale | V2 Entity 수 |
+| --- | ---: |
+| `S100` | 100 |
+| `S1K` | 1,000 |
+| `S10K` | 10,000 |
+| `S100K` | 100,000 |
 
-연구안 A(조회), B(인메모리 Hot/Cold-Path), C(상태 저장 및 롤백) 전반에서 공통으로 비교·검증하는 데이터베이스 및 인메모리 저장소 라인업입니다.
+| Complexity | 논리 구성 (누적) | Master 건수 |
+| --- | --- | ---: |
+| `C1_Low` | 정의·Entity·좌표·WorldState | 5,600 |
+| `C2_Mid` | + 인벤토리·장비·상태이상·효과 | 13,500 |
+| `C3_High` | + 스킬·퀘스트·파티·가변 속성 | 19,800 |
 
-| 분류 | 비교 엔진 | 적용 연구안 | 특징 및 상용 게임 채택 이유 |
-| :--- | :--- | :--- | :--- |
-| **Relational DB** | **SQLite (Native C)** | A, B, C | C API(`e_sqlite3`) 직접 P/Invoke 매핑 (Zero-Alloc 목표 SQL) |
-| | **SQLite (sqlite-net ORM)** | A, B, C | ORM 편의성 대가로 발생하는 Reflection·객체 할당 오버헤드 측정 |
-| **NoSQL DB** | **RocksDB (KV Store)** | A, C | SSTable + Bloom Filter 기반 고성능 로컬 KV 엔진 |
-| | **LiteDB (Document DB)** | A, B, C | C# 순수 BSON Document DB (파일 및 `MemoryStream` 인메모리 지원) |
-| **In-Memory Baseline** | **C# Collection (`Dictionary` + `LINQ`)** | B, C | 기존 게임 클라이언트 인메모리 관리 방식 (조건 검색 GC 및 롤백 한계 대조) |
+| Shape | SQLite | LiteDB |
+| --- | --- | --- |
+| `Relational` | 정규화 · PK/FK · STRICT | 모델별 컬렉션 · 단일/복합 키 |
+| `Document` | PK + JSON TEXT payload | 중첩 BSON 문서 |
+| `Sparse` | 기본 테이블 + Typed EAV | 기본 컬렉션 + 동적 BSON |
 
----
+Scale은 V1에서 Shape별 기준 규모, V2에서 정확한 Runtime Entity 수다. C2에는 효과 관계, C3에는 퀘스트 보상과 파티 관계가 포함된다. V2 Master는 별도 `RuntimeDefaultV1` 프로파일이므로 RuntimeScale에 따라 증가하지 않는다. 기본 DataSeed는 42, WorkloadSeed는 100이며 `FixedV1`(고정 수량)·`WeightedV1`(가중 분포)을 지원한다.
 
-## 4. 연구 A안: Master Data 로드 및 조회 성능 벤치마크
+### 파일명과 저장 경로
 
-### 연구 개요 및 조회 유형
-* **연구 목적:** 대용량 읽기 전용 Master Data의 **전체 로드(Bulk Load)** 및 **부분/조건 조회(Query Lookup)** 시 DB/포맷별 실행 시간과 C# 힙 메모리 할당량을 정량적으로 비교 검증합니다.
-* **측정 시나리오:**
-  * **Bulk Load:** 선택된 `Shape × Scale × Complexity` 데이터셋 전체를 C# 인메모리 컨테이너로 적재
-  * **Case A (PK 단건 조회):** Primary Key 기반 1:1 직접 조회
-  * **Case B (범위/복합 조건 조회):** 인덱스 컬럼 기반 범위 및 다중 `AND` 필터링
-  * **Case C (연쇄/트리 조회):** `Relational`은 다중 `JOIN`, `Document`는 중첩 하위 트리 조회
-  * **Case D (부분 필드 추출):** Projection을 통한 단일 컬럼 추출
+**V1**
 
-### 연구 A안 대조군 (Comparison Lineup)
-| 구분 | 포맷 / 엔진 | 상태 | 역할 및 측정 초점 |
-| :--- | :--- | :--- | :--- |
-| **실험군 (SQL)** | **SQLite (Native C)** | 활성 | P/Invoke + Prepared Statement 기반 Zero-Alloc 성능 상한선 검증 |
-| | **SQLite (sqlite-net ORM)** | 활성 | Reflection·객체 할당 오버헤드 대조 및 정합성 기준(Baseline) |
-| **대조군 (NoSQL DB)** | **RocksDB (KV Store)** | 활성 | 단건 PK 및 보조 프리픽스 조회 성능 대조 |
-| | **LiteDB (Document)** | 활성 | 중첩 문서(`Document`) 및 동적 스키마(`Sparse`) 조회 대조 |
-| **대조군 (비-DB 직렬화)** | **FlatBuffers / MessagePack / Raw Binary / JSON** | 보류 | 읽기 전용 직렬화 대조군 (별도 조회 최적화 후 합류 예정) |
+```text
+GameData_[Scale]_[Complexity]_[Shape].[ext]
+Assets/StreamingAssets/[Format]/[Shape]/[Scale]/GameData_[Scale]_[Complexity]_[Shape].[ext]
+```
 
-### 정밀 측정 프로토콜 (왜곡 방지 설계)
-단순 1회 실행 시 발생하는 초기화·콜드 캐시 왜곡을 줄이기 위해 `IQueryBenchmarkSession` 기반의 세션 실행 구조를 사용합니다. 공정 비교용 측정 경로는 엔진별로 행 수만 세는 축약 실행을 허용하지 않고, 동일한 `QuerySpec`의 필터·관계 탐색·Projection·정렬을 수행한 실제 `QueryResult`를 생성합니다.
+예: `GameData_S1K_C3_High_Relational.db`. RocksDB는 동일 기본 이름의 디렉터리로 저장한다.
 
-1. **사전 정확도 검증 (`ExecuteForVerification`)**: 측정 루프 밖에서 1회 실행해 `QueryResult.IsEquivalentTo`로 기준 결과와의 데이터 일치를 검증합니다. (`Document`/`Sparse`는 검증 시 중첩 필드를 평면화하여 비교)
-2. **세션 준비 (`Prepare`)**: DB 연결을 유지하고 엔진별로 재사용 가능한 리소스를 준비합니다. 다만 측정 경로에서 쿼리 의미를 생략하거나 결과 행 수만 세는 구현은 허용하지 않습니다.
-3. **동일 의미의 반복 측정 (`ExecuteForMeasurement`)**:
-   * 기본 **Warmup 5회 / 측정 100회**를 사용하되, 결과 행 수가 큰 쿼리는 모든 엔진에 동일한 축소 반복 수를 적용합니다. 실제 반복 수는 `QUERY_JSON.MeasureIterations`에 기록합니다.
-   * 모든 엔진이 실제 `QueryResult`를 생성하므로 결과 객체·Projection·디코딩에 필요한 C# 관리 힙 할당량을 `GC.GetAllocatedBytesForCurrentThread()` 기준 **Bytes/op**로 측정합니다. 런타임이 해당 카운터를 지원하지 않으면 `-1`과 측정 불가 사유를 기록합니다.
-   * Gen0/Gen1/Gen2 GC 횟수와 마지막 결과 행 수를 함께 기록
+**V2**
 
-4. **구조화 로그**: `Benchmark_Results.txt`에 `[SESSION_JSON]`, `[QUERY_JSON]`, `[BULK_JSON]` 한 줄 JSON을 추가합니다. 세션 ID, 실제 SQL, 쿼리 해시, Shape/Scale/Complexity, 엔진, 결과 행 수, 실제 반복 수, 모든 시간 분위수, Bytes/op, 세대별 GC, 데이터 소스 크기, Unity/플랫폼/CPU 정보를 기록합니다. 성공뿐 아니라 검증 실패·측정 실패·시간 초과·취소도 `Status`와 `ErrorMessage`로 기록하고, 세션 종료 레코드로 고아 세션을 구분합니다. 벌크 로드는 실행 시간·관리 힙 메모리 변화·GC 횟수·데이터 소스 크기를 별도로 기록합니다.
-5. **실시간 진행률 UI**: 각 DB 엔진별로 쿼리 검증·준비·워밍업·반복 측정·정리 단계를 `[====  80%  ----]` 형식의 단일 상태 줄로 갱신합니다. 백그라운드 측정은 `IProgress<BenchmarkProgress>` 이벤트를 통해 Unity 메인 스레드로 전달하며, 진행률 줄은 일반 콘솔 로그와 분리해 같은 줄만 갱신합니다.
+```text
+Assets/StreamingAssets/V2/[Format]/[Shape]/[Scale]/[DatasetId]/
+├── GameData_V2_[Scale]_[Complexity]_[Shape].db
+└── GameData_V2_[Scale]_[Complexity]_[Shape].manifest.json
+```
 
----
+`DatasetId`는 논리 생성 요청에서 결정되는 `v2-<64자리 SHA-256>` ID다. V2 기본 발행 계획은 Seed 42 기준 2개 Format × 3개 Shape × 4개 Scale × 3개 Complexity × 2개 Distribution = **144개** DB·Manifest 묶음이며, 명세서 기준 133/144개 발행·재개방 검증을 통과했다. 남은 11개는 S100K/C3 조합이다.
 
-## 5. 연구 B안: Cold-Path & Hot-Path 조건 검색 및 수정 (In-Memory DB 단독 관리)
+## 벤치마크 체계
 
-### 연구 개요 및 목적
-* **연구 목적:** 디스크 파일이 아닌 **In-Memory 상주 상태**에서 게임 런타임의 실시간 읽기·쓰기 혼합 연산(상태 갱신, 조건 검색, 트랜잭션)을 **In-Memory DB 단독 관리**로 처리할 때의 실전 성능과 GC 안정성을 검증합니다.
+| 프로필 | 기본 실험 범위 |
+| --- | --- |
+| `Smoke` | S100/C3 대표 기능 검증 |
+| `Quick` | S100·S1K/C3 대표 A·B·C 연산 |
+| `Coverage` | S100/C1~C3 엔진·Shape 경계 |
+| `Research` | 사용자 지정 실험 조건 |
 
-### 연구 B안 대조군 (In-Memory Comparison Lineup)
-| 구분 | 엔진 / 구현 | 역할 및 측정 초점 |
-| :--- | :--- | :--- |
-| **기준 대조군 (Baseline)** | **C# Native Collection (`Dictionary` + `LINQ`)** | 기존 클라이언트 인메모리 관리 방식 (단건 조회 속도 vs LINQ 조건 검색 GC 비용) |
-| **실험군 (SQL)** | **SQLite `:memory:` (Native C)** | `sqlite3_backup` API로 메모리 적재 후 Prepared Statement + Transaction 기반 Zero-Alloc 운용 |
-| | **SQLite `:memory:` (sqlite-net ORM)** | 동일 인메모리 DB에서 ORM `Insert`/`Update`/`Query` 할당량 비교 |
-| **대조군 (NoSQL)** | **LiteDB (`MemoryStream`)** | `MemoryStream` 기반 인메모리 BSON 문서 수정·업서트(`Upsert`) 및 동적 필터링 대조 |
+**실행 절차**: 계획 확정 → 기존 입력/Manifest/해시 확인 → 세션 준비 및 기준 결과 검증 → 워밍업 → 실제 반환값·상태를 생성하는 반복 측정 → 최종 정합성 검증 → 결과 내보내기·독립 검산.
 
-### Hot-Path vs Cold-Path 시나리오 (Test Scenarios)
-| 경로 구분 | 요구 조건 | 대표 게임 연산 시나리오 | 핵심 측정 지표 |
-| :--- | :--- | :--- | :--- |
-| **Hot-Path** (매 프레임/틱) | `< 0.1~0.5 ms`<br>**GC 0 Bytes** | 1. **단건 스탯/좌표 갱신:** 피격 HP 차감, 이동 좌표(`pos_x`, `pos_y`) 업데이트<br>2. **단건 전투 참조:** 공격 시 장착 무기·캐릭터 스탯 즉시 조회<br>3. **배치 틱 갱신:** N개 유닛 상태를 단일 트랜잭션으로 일괄 업데이트 | `Avg / P95 / P99 (ms)`, `Bytes/op`, **60fps 프레임 예산(16.67ms) 대비 점유율(%)** |
-| **Cold-Path** (비정기/UI) | 안정적 `P95`<br>트랜잭션 정합성 | 1. **복합 조건 검색+정렬:** 상점/인벤토리 다중 필터(`rarity >= 3 AND req_level <= 50 ORDER BY price`)<br>2. **인벤토리 증감 트랜잭션:** 아이템 획득(`Insert`) + 수량 차감(`Update`) + 소진 삭제(`Delete`)<br>3. **집계/연쇄 갱신:** 유저·길드 단위 합산(`SUM`/`COUNT`) 및 일괄 내구도 감소 | `Avg / P95 (ms)`, `Bytes/op`, 트랜잭션 묶음 유무에 따른 쓰기 지연 차이 |
+<details>
+<summary>기본 Quick 반복 조건 및 측정 규칙</summary>
 
-### 정밀 측정 설계 원칙 (`IRuntimeDbSession`)
-1. **초기 적재 분리 (`HydrateFromDisk`)**: 디스크 `.db`를 인메모리 DB로 복제하는 시간(`Hydration Time`, SQLite는 `sqlite3_backup` 활용)을 별도 1회 지표로 분리하고, Hot/Cold 측정에는 포함하지 않습니다.
-2. **세션 및 Statement 재사용 (`Prepare`)**: 커넥션 유지 상태에서 `sqlite3_prepare_v2` 및 컬렉션 참조를 사전 바인딩해 순수 연산 비용만 측정합니다.
-3. **반복 측정 시 상태 보존**: `Insert`/`Delete`가 포함된 Cold-Path는 100회 반복 측정 시 데이터 크기가 변하지 않도록 루프 내 `ROLLBACK` 또는 대칭 연산(`+1` 후 `-1`)을 적용합니다.
-4. **상태 정합성 검증 (`VerifyStateChecksum`)**: 쓰기 연산 완료 후 총 행 수·HP 합계 등 체크섬을 대조해 데이터 무결성을 검증합니다.
+| 연구/연산 | 워밍업 | 측정 |
+| --- | ---: | ---: |
+| A-01 전체 적재 | 1 | 3 |
+| A-02~09 조회 | 2 | 요청별 8 |
+| B Hot-Path | 16 | 32 |
+| B Cold-Path | 1 | 3 |
+| B Mixed | 2틱 | 8틱, 틱당 20명령 |
+| C 이력·복구·저장 | 사례별 준비 | 3회 |
 
----
+A-10은 성능 표본 없이 fixture의 정합성을 검증한다. C의 기본 이력 깊이는 2, 3턴, 턴당 4명령이다. 개별 경계 요청 및 Section은 구분한다. Cold-Path 반복은 동일 초기 상태로 복원하며 Mixed는 연속 틱 상태를 유지한다. Stopwatch ticks/frequency로 시간을 수집하고 실제 반환 객체·행·명령을 생성하며, 입력 적재·검증·워밍업·순수 연산 및 복구 구간을 구분한다.
 
-## 6. 연구 C안: 트랜잭션 기반 상태 저장 및 롤백(Undo/Redo) 시스템
+시간(Min/Max/Avg/P50/P95/P99/표준편차), 처리량, GC/할당 지원 여부, 논리 해시, 파일·이력 payload 크기를 기록한다. 분위수는 nearest-rank, 처리량은 유효 연산 수 ÷ 유효 시간 합계(초)다. n=0 시간 통계와 n=1 표준편차는 null이다. `RunId`, `CombinationId`, `AttemptId`, `SampleId`, `PlanHash`, `EnvId`로 증적을 연결한다. 실패·미완료·워밍업은 유효 측정 집계에서 제외하며 동일 계획·실행 환경·입력 경로 및 입력/시도/표본 해시 확인 후 완료 증적을 재사용한다.
 
-### 연구 개요 및 목적
-* **연구 목적:** 턴제 게임, 시뮬레이션, 미스터리 장르에서 **N턴 전 또는 N초 전의 데이터 상태로 복구(Undo/Redo)** 할 때, DB 트랜잭션/Savepoint 기반 상태 롤백과 C# 인메모리 수동 복구 방식 간의 **복구 속도, 메모리 점유율, 힙 파편화(Fragmentation)** 를 비교 검증합니다.
+</details>
 
-### 연구 C안 대조군 (Comparison Lineup)
-| 구분 | 방식 / 엔진 | 역할 및 측정 초점 |
-| :--- | :--- | :--- |
-| **실험군 (DB 트랜잭션)** | **SQLite `:memory:` (`SAVEPOINT` / `ROLLBACK`)** | 중첩 `SAVEPOINT` 기반 N단계 상태 되돌리기 속도 및 메모리 페이지 관리 효율 검증 |
-| | **LiteDB (`Transaction`)** | Document 단위 트랜잭션 롤백 비용 및 BSON 스냅샷 오버헤드 비교 |
-| **대조군 (C# 수동 복구)** | **C# Snapshot (Deep Copy / Memento)** | 턴/시간마다 상태 스냅샷 복제 시 발생하는 LOH·힙 메모리 파편화 및 GC 압력 측정 |
-| | **C# Command Pattern (역연산 스택)** | 상태 변경 커맨드 기록 및 역실행(`Undo`) 구현 복잡도 대비 실행 속도 대조 |
+## 최신 실험 환경 및 결과
 
-### 핵심 측정 지표 (Metrics)
-* **Checkpoint / Save Cost (ms):** N턴·N초 간격으로 복구 지점을 기록할 때의 지연 시간
-* **Rollback Latency (ms):** 1턴 전 ~ N턴 전 상태로 되돌리는 데 걸리는 소요 시간
-* **Memory Fragmentation & GC:** 반복 Undo/Redo 사이클 수행 후 C# 힙 할당량(`Bytes/op`) 및 파편화 추이
+모든 수치는 최신 Standalone 실측 **`20261222T153040Z-da4fb8`**(2026-12-22 UTC)에서 가져왔다. 원본 ZIP의 Manifest에 등재된 1,316개 파일의 크기·SHA-256을 확인했고, `summary.csv` 993행의 유효 표본 수·P50/P95/P99를 `samples.csv`에서 독립 재계산하여 일치를 확인했다.
 
----
+| 항목 | 실제 측정 조건 |
+| --- | --- |
+| Unity | 6000.3.14f1 |
+| Player | Windows x64 · Development=False |
+| 런타임 | Mono 4.0.30319.42000 |
+| OS | Windows 11 (10.0.26300) |
+| CPU | Intel Core i9-13900H (20 논리 코어) |
+| RAM | 16,003 MB |
+| 실행 | Quick · VerifyAndMeasure |
+| 시간 | 예산 300초 · 경과 302.93초 |
+| 데이터 | V2 · A-10 fixture · S100·S1K |
+| 프로파일 | C3_High · FixedV1 |
+| 시드 | Data 42 · Workload 100 |
+| 유효 표본 | 측정 5,440개 · 워밍업 366개 |
+| 관리 할당량 | 미지원 (null 및 사유 기록) |
 
-## 7. 비-SQL 포맷의 조회 기능 보완 구현 (Query Capability Emulation)
+최신 측정의 비교군은 다음과 같다. SQLite는 Relational, LiteDB는 Document Shape를 사용했다.
 
-SQL 엔진이 없는 스토리지 포맷은 동일한 `QuerySpec`(Case A~D)을 실행하기 위해 빌드 시 보조 키 설계와 조회 시 애플리케이션 레이어 에뮬레이션을 적용합니다.
+- **A** — SQLite Native, SQLite ORM, LiteDB
+- **B** — Collection, OptimizedCollection, SQLite Native, LiteDB
+- **C** — Collection, SQLite Native, LiteDB
 
-### 7.1 RocksDB (Key-Value Store)
-RocksDB는 순수 Key-Value 저장소(`Get`, `Seek`)이므로 SQL 조건 검색·조인·컬럼 추출을 다음과 같이 보완합니다.
+<details>
+<summary>실험 식별 정보</summary>
 
-| 조회 유형 | 네이티브 한계 | RocksDB 보완 구현 방식 |
-| :--- | :--- | :--- |
-| **Case A (PK 단건)** | SQL `WHERE PK = ?` 미지원 | `item_{id}`, `doc_char_{id}`, `sparse_ev_{id}` 형태로 PK 프리픽스 키를 구성하고, `Prepare()`에서 `byte[]` 키를 사전 인코딩해 `db.Get()`으로 O(1) 조회 |
-| **Case B (범위/조건)** | 보조 B-Tree 인덱스 미지원 | **기본(현재):** 테이블 프리픽스(`item_` 등) 기준 `Iterator.Seek` 풀 스캔 후 `QueryRuntime.Matches` 필터링<br>**확장안:** `idx_c1_ratk_{rarity:D2}_{atk:D5}_{id:D6}`처럼 고정 자릿수 패딩 보조 키를 기록해 사전순 정렬 기반 범위 `Seek` 수행 |
-| **Case C (연쇄/JOIN)** | `JOIN` 연산자 미지원 | 빌드 시 `inv_by_char_{character_id}_{instance_id}`, `char_by_user_{user_id}_{character_id}`, `link_{item_id}_{effect_id}` 역인덱스 프리픽스 키를 중복 기록하고, 조회 시 `Seek` + 연쇄 `db.Get()`으로 C#에서 행 조립 (`Document`/`Sparse` 검증 시 `DocumentUnwindHelper`로 평면화) |
-| **Case D (부분 추출)** | 컬럼 단위 Projection 불가 | 행 전체 `byte[]`를 읽은 뒤 `BinaryReader`로 필요 필드까지 순차 디코딩 (향후 고정 길이 숫자 필드를 가변 `string` 앞에 배치하면 `BitConverter` 오프셋 직독으로 할당 없는 추출 가능) |
+- AppVersion `0.1.0`
+- RunId `20261222T153040Z-da4fb8`
+- PlanHash `bc40f50238bb6dfd88cb4a41cc6b9c90fa552056c3017a4a954a45a14a3193f8`
+- EnvId `e0166f81fc28d04e`
+- 원본 `20261222T153040Z-da4fb8.zip` (저장소 외부 보관)
 
----
+</details>
 
-## 8. 실험 통제 변수 및 결과 해석 기준 (Reproducibility & Trade-offs)
+### 검증 범위 (Pass / 계획)
 
-### 실험 환경 및 통제 변수 (측정 시 기록 필수)
-* **런타임 환경:** Unity 버전, OS, Scripting Backend (`Mono` vs `IL2CPP`), 실행 스레드(`UniTask.RunOnThreadPool`)
-* **데이터 생성 통제:** 고정 `Seed = 42`, 동일 난수 분포로 모든 포맷에 동일한 논리 데이터 생성
-* **측정 통제:** 사전 `GC.Collect()` 정리, 기본 `Warmup = 5회`, 기본 `Measure = 100회` 반복(대량 결과는 공통 축소 반복), 결과는 `Benchmark_Results.txt`에 자동 누적 기록. 엔진별 제한 시간과 수동 취소 경로를 함께 제공
+| 연구 | S100 | S1K | 미완료 |
+| --- | ---: | ---: | --- |
+| A | 30/30 | 27/27 | 0 |
+| B | 84/84 | 32/84 | 52 |
+| C | 37/37 | 0/37 | 37 |
+| **전체** | **151/151** | **59/148** | **89개** |
 
-### 아키텍처 선택 트레이드오프 (해석 가이드)
-* **정규화 조회·복합 필터·Zero-Alloc 우선** → `SQLite (Native C)`
-* **중첩 객체 그래프 1-shot 로드·동적 스키마 유연성 우선** → `LiteDB` (단, C# Managed BSON 파싱·할당 비용 감수)
-* **대규모(`S100K`+) 단건 KV 포인트 조회 및 대량 순차 쓰기 우선** → `RocksDB`
-* **복합 상태 수정의 원자성·롤백 안정성 + 조건 검색 동시 충족** → `SQLite :memory:` 단독 관리 (연구 B·C안으로 정량 검증)
+210개 통과 중 A의 S100 정합성 fixture 3개를 제외한 207개 조합에서 유효 성능 표본을 얻었으며, 기대/최종 해시를 모두 기록한 159개 항목(A 벌크 6, B 116, C 37)의 해시가 일치했다. B의 미완료는 Timeout 1개·NotStarted 51개, C는 NotStarted 37개다. 최신 실행의 측정 범위는 V2 및 fixture이며 V1·RocksDB는 구현 범위로 구분한다. S1K의 B는 Collection 21개·OptimizedCollection 11개를 통과했고 SQLite·LiteDB는 미시작 상태다.
+
+### A — Master Data 조회
+
+![A-04 복합 조건과 A-07 관계 조회의 P95: SQLite Native 0.9066·0.5333ms, SQLite ORM 1.3571·0.7492ms, LiteDB 88.4740·48.9602ms.](Docs/figures/master-query-p95.svg)
+
+SQLite Native의 P95는 LiteDB의 약 1/98(복합 조건), 약 1/92(관계 조회) 수준이었다. S100과 S1K의 `RuntimeDefaultV1` Master는 19,800개로 건수와 해시가 동일하므로 Master 규모별 확장성은 아직 측정하지 않았다. 이 비교에는 SQLite(Relational)와 LiteDB(Document)의 저장 Shape 차이도 반영되었다.
+
+<details>
+<summary>대표 연산별 P95(ms) 상세 표 — S1K/C3, 적재 3회·조회 8회</summary>
+
+Native·ORM은 SQLite Relational, LiteDB는 Document다.
+
+| 연산 | Native | ORM | LiteDB |
+| --- | ---: | ---: | ---: |
+| A-01 전체 적재 | **46.2294** | 70.9028 | 295.9639 |
+| A-02 아이템 PK | **0.3145** | 0.4620 | 0.3528 |
+| A-04 복합 조건 | **0.9066** | 1.3571 | 88.4740 |
+| A-07 관계 조회 | **0.5333** | 0.7492 | 48.9602 |
+| A-08 가격 추출 | **0.3984** | 0.4040 | 0.4424 |
+| A-09 집계 | **0.7126** | 0.7793 | 88.0714 |
+
+A-02는 중간 키 단건, A-04는 `Weapon/Rare+/Lv<=40` 조건, A-07은 퀘스트 관계(LEFT JOIN 대상), A-08은 가격 Projection이다.
+
+</details>
+
+### B — Runtime State (핵심 연구)
+
+![S100 C3의 Hot-Path 대표 6종 P95 비교(로그 눈금). Collection, OptimizedCollection, SQLite Native, LiteDB의 실제 연산별 시간과 정확한 수치.](Docs/figures/runtime-hot-path-p95.svg)
+
+Mixed-Path는 위 요약 그래프와 같이 S100/C3, 틱당 20명령의 실제 트랜잭션 처리 시간을 비교한다. SQLite Native의 P95는 **0.4370ms**로 60Hz의 기준 프레임 예산 16.67ms 중 약 2.62%를 사용했으며 측정 8틱 모두 그 범위 이내였다. C# 컬렉션 계열은 대표 Hot-Path에서 가장 낮은 P95를 기록했고 LiteDB Mixed는 P95 16.4447ms로 기준 예산에 근접했다.
+
+SQLite Native의 Hot-Path 10종 최대 P95는 0.1431ms였다. 넓은 상점 조건 검색 및 정렬(C02, `1:C02`, 측정 3회)은 SQLite Native 17.2717ms, LiteDB 97.9506ms로 확인돼 호출 주기 및 반환 범위에 따른 비용 관리가 필요하다.
+
+<details>
+<summary>Hot-Path 및 Mixed P95(ms) 상세 표 — S100/C3, Hot 32회·Mixed 8틱</summary>
+
+Optimized는 OptimizedCollection, Native는 SQLite Native(Relational), LiteDB는 Document다.
+
+| 연산 | Collection | Optimized | Native | LiteDB |
+| --- | ---: | ---: | ---: | ---: |
+| H01 HP 조회 | 0.0003 | **0.0002** | 0.0018 | 3.0935 |
+| H02 피해 처리 | **0.0005** | 0.0009 | 0.0113 | 2.7027 |
+| H03 이동 | **0.0003** | 0.0011 | 0.0043 | 4.0092 |
+| H08 배치 갱신 | 0.0032 | **0.0008** | 0.0228 | 14.8193 |
+| H09 범위 검색 | 0.0030 | **0.0019** | 0.0198 | 7.2186 |
+| H10 복합 TX | **0.0008** | 0.0037 | 0.0195 | 3.1546 |
+| Mixed (20/틱) | 0.0258 | **0.0186** | 0.4370 | 16.4447 |
+
+H08은 Entity 16개 배치 갱신, H10은 피해·상태 복합 트랜잭션(TX)이다. Mixed는 틱당 20명령을 수행한다.
+
+</details>
+
+### C — Save & Recovery
+
+![이력 복구 P95 로그 눈금: SQLite Snapshot Undo 0.9018ms / Redo 0.6209ms, SQLite ChangeLog 2.7158 / 2.6735ms, LiteDB History 3.7342 / 3.7266ms, DeepCopy 5.8150 / 5.4760ms, Command 166.2609 / 47.9952ms, Delta 176.6178 / 164.1752ms.](Docs/figures/recovery-p95.svg)
+
+SQLite Snapshot의 Undo P95는 C# DeepCopy의 약 1/6.45 수준이었다. 기록된 이력 payload 크기는 2,273,280B였으며, 실제 프로세스 메모리와는 구분해 해석한다. S100의 롤백·이력 복구·파일 저장/재개방 37개 조합은 모두 기대 및 최종 상태 해시가 일치했다. SQLite Native 퀘스트 보상 롤백(C-R07) P95는 0.0268ms(3회)였다.
+
+<details>
+<summary>전략별 이력 기록 및 Undo/Redo P95(ms), payload 크기(B)</summary>
+
+S100/C3, 이력 깊이 2, 3턴·기본 4명령/턴, Record 9개·Undo/Redo 각 6개 유효 표본.
+
+| 이력 전략 | Record | Undo | Redo | Payload (B) |
+| --- | ---: | ---: | ---: | ---: |
+| C# DeepCopy | 4.0040 | 5.8150 | 5.4760 | 측정 불가 |
+| C# Command | 6.3733 | 166.2609 | 47.9952 | 7,394 |
+| C# Delta | 7.4729 | 176.6178 | 164.1752 | 6,077 |
+| **SQLite Snapshot** | **1.5305** | **0.9018** | **0.6209** | 2,273,280 |
+| SQLite ChangeLog | 4.1709 | 2.7158 | 2.6735 | 측정 불가 |
+| LiteDB History | 98.0753 | 3.7342 | 3.7266 | 42,677 |
+
+</details>
+
+<details>
+<summary>디스크 Save/Load End-to-End P95(ms) — S100, 측정 3회</summary>
+
+| 저장 방식 | Collection | SQLite Native | LiteDB |
+| --- | ---: | ---: | ---: |
+| StateOnly | 389.4229 | 655.3412 | 2,269.5461 |
+| WithHistory | 1,500.1331 | 2,360.0465 | 6,006.3227 |
+
+StateOnly는 현재 상태를 저장한다. WithHistory는 각 비교군에서 DeepCopy, Snapshot, LiteDB History를 사용한다. 디스크 저장 및 전체 재개방 시간은 Undo/Redo 단위의 복구 지연과 별도 측정했다.
+
+</details>
+
+## 연구 결론
+
+- **A — Master Data** — SQLite Native의 복합 조회·관계 탐색·전체 Master 적재 처리 성능이 비교군에서 우수했다.
+- **B — Runtime State** — C# 컬렉션 계열의 대표 Hot-Path 성능이 가장 높았다. SQLite Native의 S100 Hot/Mixed 처리 시간은 16.67ms 기준 예산 내에 있었다.
+- **C — Save & Recovery** — 원자적인 복구·이력 이동·파일 재개방의 정합성을 확인했다. SQLite Snapshot은 빠른 Undo/Redo를 보였고 이력 크기·파일 저장 시간은 주요 설계 변수다.
+
+최신 결과는 데이터 관계·정합성·저장 복구가 중요한 게임에서 SQLite Native를 단일 원본 저장소로 사용하는 구조의 소규모 실현 가능성을 지지한다. 실제 게임 전체 프레임의 성능과 대규모 확장성은 후속 연구에서 검증한다.
+
+## 실행 및 결과 확인
+
+**1. 데이터 준비** — Unity 6000.3.14f1에서 프로젝트를 연다. V1은 `Tools > Benchmark Data Generator...`, V2는 `Tools > Benchmark Data Generator V2...`를 사용한다. V2에 Generate Selected/All과 Verify Existing이 있다.
+
+**2. 실험 씬 실행** — `Assets/00.Scenes/ResearchExperiment.unity`를 Play하거나 Windows x64 Standalone으로 빌드한다. `Master / DB / Paths`에서 Data root(기존 StreamingAssets), Report root, Save directory와 Benchmark data version(V1/V2/Both)을 설정한다. 실제 게임 조작·DB 페이지·트랜잭션·이력·`SME.PlayTrace.v2` 재생을 확인할 수 있다.
+
+**3. 벤치마크** — UI에서 Studies=`A+B+C`, Mode=`VerifyAndMeasure`, Profile=`Quick`으로 Run을 실행한다. 기본 300초 예산이다. 재개 및 사용자 지정 예산은 CLI로 지원한다.
+
+<details>
+<summary>Standalone 빌드 및 CLI 재현 명령</summary>
+
+```powershell
+Unity -batchmode -nographics -projectPath "<project>" -executeMethod ResearchPhase8Build.BuildWindows -sme8BuildRoot "<empty-build-folder>"
+ResearchExperiment.exe -batchmode -nographics -sme8Mode VerifyAndMeasure -sme8Profile Quick -sme8DataVersion V2 -sme8Studies A,B,C -sme8Scales S100,S1K -sme8Complexities C3_High -sme8Seed 42 -sme8Distribution FixedV1 -sme8BudgetSeconds 300 -sme8DataRoot "<StreamingAssets>" -sme8ReportRoot "<reports>"
+```
+
+동일 빌드·계획·입력으로 `-sme8ResumeRun "<reports/previous-RunId>"`를 추가하고 예산을 조정하면 완료 항목을 재사용하며 미완료 행을 실행한다. `-sme8Engines`, `-sme8Shapes`, `-sme8Cases`, `-sme8Strategies`, `-sme8Iterations`, `-sme8Warmup`, `-sme8Depth`, `-sme8Turns`, `-sme8CommandsPerTurn` 필터도 지원한다. Editor 배치 검증 진입점은 `ResearchPhase8Validation.RunPhase8`, UI 자동 기능 검증은 `-sme8Mode UiSmoke`다.
+
+</details>
+
+**4. 결과 확인** — Run 종료 시 `Report root/<RunId>/`에 기록된다. 기본 출력은 `%USERPROFILE%/AppData/LocalLow/DefaultCompany/SQLiteMemoryEngine/ResearchExperiments`다. Export Results는 기존 결과 검산 및 지정 경로 내보내기를 제공한다.
+
+| 파일 | 내용 |
+| --- | --- |
+| `report.md` | 읽기용 통합 연구 보고서 |
+| `summary.csv/json` | Section별 성능 통계 |
+| `research-a/b/c.csv` | 연구별 검증·성능 상세 |
+| `verification.csv/json` | 해시·판정·실패/미실행 근거 |
+| `samples.csv` | 원시 측정 표본 |
+| `measurements.jsonl` | 시도 증적 |
+| `run-plan.json` | 실험 계획·입력 식별 |
+| `run-manifest.json` | 실행 환경·출력 식별 |
+| `figures/`, `logs/`, `attempts/` | 그래프·로그·완료 증적 |
+
+## 프로젝트 구조
+
+```text
+Assets/00.Scenes/ResearchExperiment.unity   # 최종 실험 씬
+Assets/01.Scripts/
+├── Builder/               # V1/V2 데이터셋·발행 도구
+├── Data/                  # Canonical 모델과 Shape Mapper
+├── Query/                 # V1 조회 엔진
+├── Bulk Loading/          # V1 벌크 적재와 측정
+├── ResearchA/             # V2 Master 적재·조회
+├── ResearchB/             # Runtime 세션·Hot/Cold/Mixed
+├── ResearchC/             # 상태 이력·저장 복구
+├── ResearchIntegration/   # 통합 Runner·UI·Writer·독립 검산
+└── Editor/                # Unity 검증 배치·Standalone 빌드
+Assets/StreamingAssets/    # 기존 V1/V2 발행 파일
+Docs/RESEARCH_DATA_DESIGN.md
+```
+
+자세한 Canonical 모델, 연구별 호출/정합성 규칙, 구현 및 검증 기록은 [연구 데이터 설계 명세서](Docs/RESEARCH_DATA_DESIGN.md)를 참조한다.
+
+## AI 도구 활용
+
+**생성형 AI를 개발과 연구 보조에 활용했다.** 연구자가 연구 방향·실험 조건을 결정하고 실제 실행 및 결과 타당성을 검토했다.
+
+- **OpenAI Codex** — 요구사항·연구 설계·구현 지시, 코드 검수·결함 보완, 회귀 실행·실측 분석 및 문서화.
+- **Anthropic Claude Code** — Unity/C# 기능, 데이터 생성기, 벤치마크·UI 구현 및 자동 검증.
+
+README의 수치는 최신 Standalone 결과 파일의 실측 및 원시 표본으로 확인했다. AI 개발 지침은 [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md)를 따른다.
+
+## 현재 프로젝트의 문제점과 연구 한계
+
+- **실행 예산·재개 UI** — 300초 예산으로 89개 조합이 미완료됐다. 시간 예산 및 이전 Run 재개 UI 개선과 S1K B/C 완료가 필요하다.
+- **규모·Shape·분포** — S10K/S100K·C1/C2·WeightedV1 및 전체 엔진/Shape 조합의 성능 추세, 잔여 11개 발행 및 S100K 메모리 증적은 미완료다. 최신 SQLite(Relational)와 LiteDB(Document) 비교에는 엔진·Shape 효과가 함께 반영된다. RocksDB V2 및 독립 MasterScale은 미구현 상태다.
+- **실제 게임 프레임** — 대표 데이터 처리 구간의 시간만 측정했다. 렌더링·물리·AI·UI를 포함한 장시간 플레이, 해상도별 실제 화면 검토 및 높은 부하에서의 프레임 시간 측정이 필요하다. 넓은 상점 조건 조회 및 LiteDB 틱 비용은 최적화 과제다.
+- **할당량·메모리** — 최신 Mono 할당량 카운터 미지원으로 Zero-Alloc·GC 안정성은 미확정이다. 기록 payload 및 파일 크기와 함께 실제 메모리 점유율·힙 파편화 검증이 필요하다.
+- **저장·복구 비용** — 파일 저장·이력 복원에는 수백 ms~수 초가 들 수 있다. 이력 깊이에 따른 비용, 저장 실행 방식과 지연 통제를 추가 검증해야 한다.
+- **통계적 대표성** — 단일 하드웨어·Mono 환경·단일 Run이며 일부 구간의 유효 표본은 3~9개다. P95/P99 추정의 안정성과 일반화를 위해 장시간 반복 및 다른 환경에서 재측정해야 한다.
