@@ -104,6 +104,13 @@ public class QueryResult
         return true;
     }
 
+    /// <summary>V2 엄격 비교: 정확한 컬럼 집합·타입·값·순서·Scalar. V1의 공통 컬럼 비교(IsEquivalentTo)와 별개다.</summary>
+    public bool IsEquivalentToStrict(QueryResult other, SQLiteMemoryEngine.ResearchA.MQuery plan, out string diffReason)
+    {
+        diffReason = SQLiteMemoryEngine.ResearchA.MResultAdapter.Compare(this, other, plan);
+        return diffReason == null;
+    }
+
     private static string CanonicalRow(Dictionary<string, object> row, List<string> columns)
     {
         var builder = new StringBuilder();

@@ -671,7 +671,7 @@ public class BenchmarkTestManager : MonoBehaviour
             Scale = scaleStr,
             Complexity = compStr,
             Engine = stats.FormatName,
-            Status = "Success",
+            Status = BenchmarkLogger.QueryStatusFor(verificationPassed),
             MeasurementPlan = "AdaptiveFullQuery",
             QueryHash = BenchmarkLogger.CreateQueryHash(querySpec.OriginalSql),
             QuerySql = querySpec.OriginalSql,

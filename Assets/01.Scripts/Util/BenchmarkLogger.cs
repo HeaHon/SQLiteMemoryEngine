@@ -112,6 +112,9 @@ public sealed class BenchmarkBulkLoadLogEntry
 
 public static class BenchmarkLogger
 {
+    /// <summary>쿼리 측정 로그의 상태. 검증 불일치 표본은 "Success"가 아니므로 유효 성능 집계에서 제외된다.</summary>
+    public static string QueryStatusFor(bool verificationPassed) => verificationPassed ? "Success" : "VerificationFailed";
+
     private static string LogFolderPath => Application.isEditor
         ? Path.Combine(Application.dataPath, "Logs")
         : Path.Combine(Application.persistentDataPath, "Logs");
