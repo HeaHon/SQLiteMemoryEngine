@@ -9,7 +9,7 @@
 | 데이터 스키마 버전 | V2 |
 | 연구 우선순위 | B → C → A |
 | 주요 개발 환경 | Unity / C# |
-| 문서 상태 | Phase 0~3.6 구현·검증 완료. Phase 3.7은 Seed 42 데이터셋 133/144개 발행·재개방 검증 통과, 전수 검증 미완료. Phase 4 Hot-Path 구현 및 S100·S1K 측정 조건 집중 회귀 검증 통과. Phase 5 Cold/Mixed 구현 및 S100·S1K 검수 보완 집중 회귀 검증 통과. Phase 8에 Standalone 게임 실험 환경 및 A·B·C 통합 벤치마크·연구 결과 내보내기 계획 추가 |
+| 문서 상태 | Phase 0~3.6 구현·검증 완료. Phase 3.7은 Seed 42 데이터셋 133/144개 발행·재개방 검증 통과, 전수 검증 미완료. Phase 4 Hot-Path 및 Phase 5 Cold/Mixed 구현과 S100·S1K 집중 회귀 검증 통과. Phase 6 미커밋 및 이력 복구·저장 구현과 S100·S1K 대표 정합성 검증 통과, 전체 행렬 및 성능 측정 미완료. Phase 8에 Standalone 게임 실험 환경 및 A·B·C 통합 벤치마크·연구 결과 내보내기 계획 추가 |
 | 검증 환경 | Unity 6000.3.14f1 Editor 배치 |
 | 주요 사용 대상 | 개발자, Codex, Claude Code |
 
@@ -1110,14 +1110,18 @@ B안과 동일한 런타임 데이터 및 명령을 사용하여 게임 상태 �
 ```csharp
 public class CheckpointInfo
 {
-    public int CheckpointId;
+    public long CheckpointId;
+    public long ParentCheckpointId;
     public int Turn;
     public long Tick;
 
     public int CommandCount;
-    public ulong StateChecksum;
+    public string TraceHash;
+    public string StateHash;
 }
 ```
+
+Phase 6의 실제 구현은 양수 Int64 체크포인트 ID, 부모 ID, 현재 커서, 최대 유지 전이 수와 실제 Canonical SHA-256을 사용한다. 명령의 기대 결과 상태 및 typed Trace를 보존해 저장 이력을 다시 재생할 수 있게 한다.
 
 ## 13.4 공통 명령 모델
 
@@ -1218,6 +1222,10 @@ MutationRate는 한 턴 동안 변경되는 고유 Runtime Entity의 비율로 �
 SQLite Savepoint는 커밋된 과거 상태의 자동 복구 또는 Redo 기능을 제공하는 것으로 간주하지 않는다.
 
 RocksDB Snapshot 역시 독립적인 Undo/Redo 구현과 동일하게 취급하지 않는다.
+
+Phase 6에서는 C# Command Pattern의 명령별 이전 상태 및 실제 명령 재실행, Delta Snapshot의 키별 양방향 변경분, LiteDB History의 실제 BSON 문서별 이전·이후 이미지를 사용한다. C# 변경 이력의 기록 대상은 실제 대상 엔티티 및 관련 변경 레코드와 WorldState이며 복구 시 컬렉션 세션 및 보조 인덱스를 재구성한다. 이 비용과 SQLite Snapshot·Change Log 및 LiteDB의 실제 트랜잭션 비용을 연구 측정에서 각각 구분한다.
+
+C 전용 저장 형식은 원본 데이터의 DatasetId와 초기 Canonical 해시, 현재 상태·모델별 건수·파일 SHA-256, Engine·Shape·복구 방식을 기록한다. StateOnly의 Portable Runtime 데이터 및 SQLite native backup을 보호된 발행 경로 외부에서 저장·재개방한다. WithHistory의 portable 방식은 유지한 체크포인트 상태와 정확한 typed 명령 입력·기대 상태를 저장하며 실제 비교 전략을 다시 생성하고 가장 오래된 체크포인트부터 재생한 후 기존 Cursor를 복원한다. 이력 저장 파일의 크기와 메모리 이력 크기는 서로 다른 지표다.
 
 ## 13.9 측정 지표
 
@@ -1751,6 +1759,18 @@ S100K 메모리 증적은 쓰기 0/36개, 재개방 25/36개다. 재개방 구�
 
 - 저장 및 재로드 검증
 
+### 2026-12-22 구현 및 검수 보완
+
+- 구현 진입점은 `ResearchCPhase6Validation.RunPhase6`이다. 기존 B안의 Hot/Cold·PerTick 트랜잭션, WorldState 및 V2 읽기 경로를 재사용하며 `ResearchC/`에 CheckpointHistory, HistoryRunner, SQLite Savepoint/Change Log/Snapshot, C# DeepCopy/Command/Delta, LiteDB Transaction/History, C 전용 PortableState/GameSave를 구성했다.
+- 최초 S100/C3 검증에서 C-R04 해시 불일치 3건이 있었고 프로브에서 쓰기 연산을 제거한 후 11개 경로 모두 통과했다. 후속 전체 비교 경로 배치는 153개 통과·실패 0개, 시간 예산 초과로 미실행 16개, 당시 미구현 전략 3개 및 종료 코드 3이었다. 해당 이전 결과와 이번 집중 회귀 기록은 별개다.
+- 보완 구현은 LiteDB History와 C# Command/Delta를 실제 대상 데이터의 키별 before/after 기록으로 연결하고, Command Redo는 실제 typed 명령 재실행 결과를 대조한다. 예상하지 않은 거부·미지원 결과 또는 실패한 턴의 상태·이력·Cursor를 복구하고 호출자 소유 열린 트랜잭션에서 새 턴을 거부한다. SQLite C-R01~07에서 실제 Savepoint rollback/release 경계를 사용하고 선택 필터·미실행 항목 집계도 보완했다.
+- C 전용 저장의 보호된 원본 루트에 대한 쓰기 차단, 초기 해시·엔진·Shape·시드·분포·모델별 건수, 등록 파일 및 중복 JSON 필드, 체크포인트 World 메타데이터를 검증한다. SQLite native 저장은 세션 전용 인덱스를 제외한 실제 파일을 다시 읽어 Portable 상태의 전체 Canonical 해시와 대조한 뒤 발행한다. 신규 WithHistory portable 방식은 유지된 체크포인트의 typed Trace·결과 상태를 함께 보존하고 실제 복구 전략에서 재생한다.
+- 빠른 집중 배치 `20261222T091354Z-7988fa`는 Unity 6000.3.14f1, Seed 42/FixedV1, S100·S1K/C3, Collection·OptimizedCollection·SQLite Native Relational·LiteDB Document에서 깊이 2, 3턴·4명령/턴으로 C-R01·C-R08, 실패 계약, Portable·Native·WithHistory 정상/손상 파일 검증을 실행했다. 총 **68개 통과·실패 0개·미실행 0개·종료 코드 0(293.15초)**. 연구 사례는 Scale별 22개 통과이며 이 중 새 LiteDB History, C# Command 및 Delta의 복구 5개 경로가 각각 통과했다. 실제 저장/재개방 SHA-256은 S100 `1432aa02619307f112a13cf2654e547e071fa18d2b42087f32b6ed7da5d9d32e`, S1K `e0446b95a7356ed69f5c6b733bcfc3ffafb72fd8a095c610625336c2020cf2fa`로 각 Scale의 4개 Portable 및 1개 SQLite Native 비교 경로에서 일치했다. 이 배치는 CSharpDeepCopy의 이전 형식 WithHistory 저장·재개방·분기도 통과했다.
+- 최종 portable 이력 형식(HistoryFormatVersion=2)의 S100 집중 재개방 배치 `20261222T091948Z-02e7a5`는 **21개 통과·실패 0개·미실행 0개·종료 코드 0(121.31초)**였다. CSharpDeepCopy·Command·Delta, SQLite Snapshot·ChangeLog(Native Relational), LiteDB History(Document·Sparse)의 7개 방식/경로에서 저장된 중간 커서 해시 `1432aa02619307f112a13cf2654e547e071fa18d2b42087f32b6ed7da5d9d32e`와 실제 Undo/Redo 후 분기 해시 `8f027109afe75a7e16c9e2e6da934579e48640716a808c80ca869f3686c3c653`가 일치했다. Native DB 파일의 WorldState를 바꾼 뒤 Manifest 파일 해시·크기를 다시 계산해도 실제 논리 해시 불일치로 거부했다.
+- 최신 S1K 이력 저장 대표 배치 `20261222T092252Z-fe1e2a`는 CSharpCommand/Collection 경로에서 **6개 통과·실패 0개·미실행 0개·종료 코드 0(49.78초)**였다. 저장 커서 해시 `e0446b95a7356ed69f5c6b733bcfc3ffafb72fd8a095c610625336c2020cf2fa` 및 새 세션 복구 후 분기 해시 `84cb85c8364a61352fd43910a3027079c239b5afb6d93fc85b19ecb1ec2924cf`를 독립 기준과 대조했다. 위 3개 집중 배치의 개별 검증·입력 확인 항목은 합계 95개 통과, 실패 0개였다.
+- Unity 격리 프로젝트 `Temp/Phase6Codex`에서 기존 프로젝트의 정상 패키지 캐시를 사용해 UI/TestRunner 패키지 참조 오류를 회피했고, 기존 Newtonsoft 버전에서 지원하지 않는 중복 속성 검증 API는 strict reader로 대체하여 실제 Unity 컴파일에 성공했다. 증적은 `Logs/ResearchCPhase6-20261222/<RunId>/phase6-report.json`, `phase6-report.md`, `phase6.log`와 같은 로그 루트의 `phase6-quick.log`, `phase6-history-save.log`, `phase6-history-s1k.log`에 보존했다.
+- 이번 집중 배치는 기존 A안·V2 생성기/Mapper/Format Builder 및 V1·V2 발행물을 수정하지 않았다. 실제 검증 입력은 배치 전후 SHA-256이 일치했다. Phase 5 보존 증적과 대조한 전체 StreamingAssets 파일 목록 1,826개(`V2.meta` 포함)는 추가·누락 0개, V1 S100·S1K 파일 660개 및 V2 S100·S1K/C3 DB·Manifest 48개 SHA-256이 일치했다. 대용량 파일 전체 해시 재계산은 이번 빠른 검증 범위에서 제외했다. 신규 파일의 .meta는 Unity가 생성한 값을 보존했다. Phase 6 전체 Scale/Shape/Complexity·HistoryDepth 행렬, Phase 4/5 전수 회귀 및 Phase 6 정식 성능 측정 실행기(`Measure`)는 미완료이며 Phase 7은 착수하지 않았다.
+
 ## Phase 7 — 연구 A안 연동
 
 우선순위: P2
@@ -2067,4 +2087,4 @@ Phase 0~3.6에서 검증한 데이터 기반을 사용해 요청된 단계만 �
 
 # 설계 검증 상태
 
-이 문서는 Phase 0~3.6의 구현 계약, Phase 3.7의 진행 상황, Phase 4~5의 구현·검증 결과 및 Phase 6~8 계획을 기록한다. Unity Editor의 데이터 배치 결과와 실행 범위는 §16.5 및 Phase 4~5 구현 기록에 있다. 워크로드 비율, 기본 측정 횟수, 프레임 예산은 후속 벤치마크의 설정과 목표다. Phase 8의 게임 플레이 샌드박스, 모니터링, 통합 벤치마크, Standalone 검증 및 최종 연구 결과 내보내기는 구현 예정이며 현재의 임시 샌드박스와 구분한다.
+이 문서는 Phase 0~3.6의 구현 계약, Phase 3.7의 진행 상황, Phase 4~6의 구현·집중 검증 결과 및 Phase 7~8 계획을 기록한다. Unity Editor의 데이터 배치 결과와 실행 범위는 §16.5 및 Phase 4~6 구현 기록에 있다. 워크로드 비율, 기본 측정 횟수, 프레임 예산은 후속 벤치마크의 설정과 목표다. Phase 8의 게임 플레이 샌드박스, 모니터링, 통합 벤치마크, Standalone 검증 및 최종 연구 결과 내보내기는 구현 예정이며 현재의 임시 샌드박스와 구분한다.
