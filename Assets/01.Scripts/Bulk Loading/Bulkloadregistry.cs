@@ -35,6 +35,8 @@ public abstract class BulkLoadModuleBase : IBulkLoadModule
     private readonly Dictionary<(TargetFormat, DataComplexity), Func<BulkLoadContext, BenchmarkResult>> _runners
         = new Dictionary<(TargetFormat, DataComplexity), Func<BulkLoadContext, BenchmarkResult>>();
 
+    private readonly Dictionary<(TargetFormat, DataComplexity), Func<BulkLoadContext, (BenchmarkResult, object)>> _dataRunners = new Dictionary<(TargetFormat, DataComplexity), Func<BulkLoadContext, (BenchmarkResult, object)>>();
+
     public abstract DataShape Shape { get; }
 
     protected void Register<TContainer>(
@@ -47,6 +49,22 @@ public abstract class BulkLoadModuleBase : IBulkLoadModule
             var (loader, path) = factory(ctx);
             return BenchmarkRunner.Measure(loader, path);
         };
+        _dataRunners[(format, complexity)] = ctx =>
+        {
+            var (loader, path) = factory(ctx);
+            var result = BenchmarkRunner.MeasureWithData(loader, path, out TContainer data);
+            return (result, data);
+        };
+    }
+
+    // Phase 8 only: expose the actual typed loaded result for independent comparison.
+    public bool TryMeasureWithData(TargetFormat format, BulkLoadContext ctx, out BenchmarkResult result, out object data)
+    {
+        if (_dataRunners.TryGetValue((format, ctx.Complexity), out var runner))
+        {
+            (result, data) = runner(ctx); return true;
+        }
+        result = default; data = null; return false;
     }
 
     public bool TryMeasure(TargetFormat format, BulkLoadContext ctx, out BenchmarkResult result)
