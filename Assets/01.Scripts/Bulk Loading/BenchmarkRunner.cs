@@ -331,7 +331,8 @@ public static class BenchmarkRunner
         int warmupIterations = 5,
         int measureIterations = 100,
         CancellationToken cancellationToken = default,
-        IProgress<BenchmarkProgress> progress = null)
+        IProgress<BenchmarkProgress> progress = null,
+        Action<QueryResult> validateResult = null)
     {
         var stats = new BenchmarkQueryStats
         {
@@ -346,6 +347,7 @@ public static class BenchmarkRunner
             if (query == null) throw new ArgumentNullException(nameof(query));
             if (warmupIterations < 0) throw new ArgumentOutOfRangeException(nameof(warmupIterations));
             if (measureIterations <= 0) throw new ArgumentOutOfRangeException(nameof(measureIterations));
+            if (validateResult != null) stats.Iterations = 0;
 
             cancellationToken.ThrowIfCancellationRequested();
             progress?.Report(new BenchmarkProgress(BenchmarkProgressStage.Preparing, 0, 1));
@@ -362,6 +364,7 @@ public static class BenchmarkRunner
                 {
                     throw new InvalidOperationException(warmupResult?.ErrorMessage ?? "Warmup 쿼리 실행에 실패했습니다.");
                 }
+                validateResult?.Invoke(warmupResult);
                 progress?.Report(new BenchmarkProgress(BenchmarkProgressStage.Warmup, i + 1, warmupIterations));
             }
             if (warmupIterations == 0)
@@ -385,6 +388,7 @@ public static class BenchmarkRunner
             long allocatedSum = 0;
 
             int lastRowCount = 0;
+            int measuredGc0 = 0, measuredGc1 = 0, measuredGc2 = 0;
             QueryResult lastResult = null;
             var sw = new Stopwatch();
             int progressStep = Math.Max(1, measureIterations / 20);
@@ -393,6 +397,9 @@ public static class BenchmarkRunner
             for (int i = 0; i < measureIterations; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                int opGc0 = validateResult == null ? 0 : GC.CollectionCount(0);
+                int opGc1 = validateResult == null ? 0 : GC.CollectionCount(1);
+                int opGc2 = validateResult == null ? 0 : GC.CollectionCount(2);
                 long operationAllocatedBefore = 0;
                 bool operationAllocationBeforeRead = allocationReadAll && TryGetThreadAllocatedBytes(out operationAllocatedBefore);
                 sw.Restart();
@@ -414,6 +421,16 @@ public static class BenchmarkRunner
                 else
                 {
                     allocationReadAll = false;
+                }
+
+                // Optional verification runs after timing/allocation capture. Only actual query GC is counted.
+                if (validateResult != null)
+                {
+                    measuredGc0 += GC.CollectionCount(0) - opGc0;
+                    measuredGc1 += GC.CollectionCount(1) - opGc1;
+                    measuredGc2 += GC.CollectionCount(2) - opGc2;
+                    validateResult(lastResult);
+                    stats.Iterations = i + 1;
                 }
 
                 if ((i + 1) % progressStep == 0 || i + 1 == measureIterations)
@@ -452,9 +469,9 @@ public static class BenchmarkRunner
             stats.TotalAllocatedBytes = allocationReadAll
                 ? Math.Max(0, allocatedSum)
                 : -1;
-            stats.Gen0GcCount = Math.Max(0, gcAfter0 - gcBefore0);
-            stats.Gen1GcCount = Math.Max(0, gcAfter1 - gcBefore1);
-            stats.Gen2GcCount = Math.Max(0, gcAfter2 - gcBefore2);
+            stats.Gen0GcCount = validateResult == null ? Math.Max(0, gcAfter0 - gcBefore0) : measuredGc0;
+            stats.Gen1GcCount = validateResult == null ? Math.Max(0, gcAfter1 - gcBefore1) : measuredGc1;
+            stats.Gen2GcCount = validateResult == null ? Math.Max(0, gcAfter2 - gcBefore2) : measuredGc2;
             stats.TotalGcCount = stats.Gen0GcCount + stats.Gen1GcCount + stats.Gen2GcCount;
             progress?.Report(new BenchmarkProgress(BenchmarkProgressStage.Finalizing, 1, 1));
             progress?.Report(new BenchmarkProgress(BenchmarkProgressStage.Completed, 1, 1));

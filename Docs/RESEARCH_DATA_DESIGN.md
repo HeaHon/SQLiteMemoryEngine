@@ -9,7 +9,7 @@
 | 데이터 스키마 버전 | V2 |
 | 연구 우선순위 | B → C → A |
 | 주요 개발 환경 | Unity / C# |
-| 문서 상태 | Phase 0~3.6 구현·검증 완료. Phase 3.7은 Seed 42 데이터셋 133/144개 발행·재개방 검증 통과, 전수 검증 미완료. Phase 4 Hot-Path 구현 및 S100·S1K 측정 조건 집중 회귀 검증 통과. Phase 5 Cold/Mixed 구현 및 S100·S1K 검수 보완 집중 회귀 검증 통과. Phase 8에 Standalone 게임 실험 환경 및 A·B·C 통합 벤치마크·연구 결과 내보내기 계획 추가 |
+| 문서 상태 | Phase 0~3.6 구현·검증 완료. Phase 3.7은 Seed 42 데이터셋 133/144개 발행·재개방 검증 통과, 전수 검증 미완료. Phase 4 Hot-Path 및 Phase 5 Cold/Mixed 구현과 S100·S1K 집중 회귀 검증 통과. Phase 6 미커밋 및 이력 복구·저장 구현과 S100·S1K 대표 정합성 검증 통과, 전체 행렬 및 성능 측정 미완료. Phase 8에 Standalone 게임 실험 환경 및 A·B·C 통합 벤치마크·연구 결과 내보내기 계획 추가 |
 | 검증 환경 | Unity 6000.3.14f1 Editor 배치 |
 | 주요 사용 대상 | 개발자, Codex, Claude Code |
 
@@ -874,7 +874,7 @@ Scale은 전체 Runtime Entity 수를 의미한다.
 
 B안과 C안에서는 같은 Complexity·DataSeed·프로파일에서 RuntimeScale과 무관하게 Master 내용과 규모를 고정한다.
 
-A안에서는 별도의 MasterScale을 사용한다.
+A안은 Master 규모와 RuntimeScale을 독립적으로 기록한다. 현재 발행 V2에는 `RuntimeDefaultV1` Master 프로파일 하나만 존재한다. Phase 7은 기존 프로파일과 실제 모델별 건수를 사용하며, 별도의 MasterScale 데이터셋 생성·성능 추세 측정은 후속 범위로 유지한다.
 
 ## 10.5 활성 엔티티 수
 
@@ -985,31 +985,35 @@ In-Memory DB를 게임 런타임 상태의 원본 저장소로 사용했을 때 
 
 | ID | 테스트 | 복잡도 |
 | - | - | - |
-| B-H01 | 단건 HP 조회 | C1\~C3 |
-| B-H02 | 단건 HP 변경 | C1\~C3 |
-| B-H03 | 좌표 변경 | C1\~C3 |
-| B-H04 | 전투 스탯 Projection | C1\~C3 |
-| B-H05 | 장착 무기 및 효과 조회 | C2\~C3 |
-| B-H06 | 상태이상 지속시간 감소 | C2\~C3 |
+| B-H01 | EntityId로 존재 여부와 현재 HP 조회 | C1\~C3 |
+| B-H02 | 양수 피해량만큼 HP를 0까지 감소시키고 IsAlive를 함께 갱신 | C1\~C3 |
+| B-H03 | 유한한 Single X·Y 갱신, Zone·Z 보존 | C1\~C3 |
+| B-H04 | Level·현재/최대 HP·MP·Attack·Defense·IsAlive Projection | C1\~C3 |
+| B-H05 | MainHand → 소유 Inventory Instance → ItemDefinition → ItemEffectLink → EffectDefinition, InstanceId·ItemId·내구도 및 EffectId 순 효과 조회 | C2\~C3 |
+| B-H06 | EntityId·StatusInstanceId의 지속시간을 1 감소시키고 만료 시 제거 | C2\~C3 |
 | B-H07 | 스킬 쿨다운 조회 후 양수는 1 감소·갱신, 0은 그대로 반환하고 쓰기 생략 | C3 |
-| B-H08 | 다중 엔티티 배치 갱신 | C1\~C3 |
-| B-H09 | 범위 내 엔티티 검색 | C1\~C3 |
-| B-H10 | 피해 처리 트랜잭션 | C2\~C3 |
+| B-H08 | 서로 다른 Entity 16개의 X·Y 원자적 배치 갱신, 실패 시 전체 복구 | C1\~C3 |
+| B-H09 | 같은 Zone의 양 끝 포함 X·Y 사각 범위 검색, EntityId 오름차순 | C1\~C3 |
+| B-H10 | HP 피해 및 같은 Entity의 상태 지속시간 감소를 한 트랜잭션에서 실행, 두 번째 키 실패 시 첫 변경까지 복구 | C2\~C3 |
+
+실제 연산별 입력·반환 규칙과 경계 명령은 [HotPathWorkload.cs](../Assets/01.Scripts/ResearchB/HotPathWorkload.cs) 및 [HotPathSession.cs](../Assets/01.Scripts/ResearchB/HotPathSession.cs)를 기준으로 한다. 모든 비교군은 같은 Canonical 키와 결정론적 WorkloadSeed를 사용한다.
 
 ## 12.4 Cold-Path
 
 | ID | 테스트 | 복잡도 |
 | - | - | - |
-| B-C01 | 인벤토리 필터링 | C2\~C3 |
-| B-C02 | 아이템 필터링 및 정렬 | C1\~C3 |
-| B-C03 | 아이템 획득 | C2\~C3 |
-| B-C04 | 아이템 소비 | C2\~C3 |
-| B-C05 | 장비 교체 | C2\~C3 |
-| B-C06 | 상태이상 추가 및 제거 | C2\~C3 |
-| B-C07 | 파티 스탯 집계 | C3 |
-| B-C08 | 퀘스트 완료 및 보상 지급 | C3 |
-| B-C09 | 엔티티 생성 및 삭제 | C1\~C3 |
-| B-C10 | 월드 상태 집계 | C1\~C3 |
+| B-C01 | OwnerId·최소 Rarity·선택 ItemType의 Inventory/ItemDefinition 탐색, InstanceId 오름차순 | C2\~C3 |
+| B-C02 | Rarity·RequiredLevel·선택 ItemType 조건, Price/ItemId 오름차순 및 원문 Name 반환 | C1\~C3 |
+| B-C03 | 양수 수량의 아이템 획득, 새 InstanceId 할당 및 내구도 100, 자동 스택 병합 없음 | C2\~C3 |
+| B-C04 | 소유 Consumable 소비, 장착 중 또는 초과 소비 거부, 잔여 수량 0이면 삭제 | C2\~C3 |
+| B-C05 | MainHand=Weapon·Body=Armor 및 소유권 검사, 장착·교체·해제, 동일 장착은 무변경 | C2\~C3 |
+| B-C06 | StatusDefinition의 합산 MaxStacks 검사, 양수 지속시간 및 새 StatusInstanceId 부여, 소유 상태 제거 | C2\~C3 |
+| B-C07 | PartyMember → EntityState의 실제 멤버·생존 수와 HP/MP 등 스탯 합산 | C3 |
+| B-C08 | 퀘스트 진행·완료 및 QuestReward 전체 지급, 중복 보상 거부, 실패 시 모든 지급과 ID 복구 | C3 |
+| B-C09 | 정의 기반 Entity·Transform 생성과 NextEntityId 할당, 삭제 시 모든 소속 행 및 양방향 관계·파티 멤버십 제거 | C1\~C3 |
+| B-C10 | 전체/생존 Entity 수·HP/MP 합계·Zone별 건수와 WorldState Tick(Int64)·Turn(Int32) | C1\~C3 |
+
+실제 입력·반환 타입·상태 코드·경계 fixture는 [ColdPathWorkload.cs](../Assets/01.Scripts/ResearchB/ColdPathWorkload.cs) 및 [MixedPathWorkload.cs](../Assets/01.Scripts/ResearchB/MixedPathWorkload.cs)에 정의한다. 원자적 명령 실패는 부분 갱신이나 ID 소모를 남기지 않으며, 정수 합계와 ID·수량의 범위를 검증한다. Mixed의 HP/MP 변경은 M01 명령을 재사용한다.
 
 ## 12.5 Mixed-Path
 
@@ -1110,14 +1114,18 @@ B안과 동일한 런타임 데이터 및 명령을 사용하여 게임 상태 �
 ```csharp
 public class CheckpointInfo
 {
-    public int CheckpointId;
+    public long CheckpointId;
+    public long ParentCheckpointId;
     public int Turn;
     public long Tick;
 
     public int CommandCount;
-    public ulong StateChecksum;
+    public string TraceHash;
+    public string StateHash;
 }
 ```
+
+Phase 6의 실제 구현은 양수 Int64 체크포인트 ID, 부모 ID, 현재 커서, 최대 유지 전이 수와 실제 Canonical SHA-256을 사용한다. 명령의 기대 결과 상태 및 typed Trace를 보존해 저장 이력을 다시 재생할 수 있게 한다.
 
 ## 13.4 공통 명령 모델
 
@@ -1177,16 +1185,18 @@ public class GameCommand
 
 | ID | 테스트 |
 | - | - |
-| C-R01 | HP 변경 복구 |
-| C-R02 | 좌표 변경 복구 |
-| C-R03 | 아이템 소비 복구 |
-| C-R04 | 상태이상 복구 |
-| C-R05 | 엔티티 사망 복구 |
-| C-R06 | 광역 전투 복구 |
-| C-R07 | 퀘스트 보상 복구 |
-| C-R08 | N턴 이전 복구 |
-| C-R09 | Undo/Redo 반복 |
-| C-R10 | 복구 후 새로운 분기 |
+| C-R01 | H02·M01에서 변경한 HP·MP 및 생존 상태 복구 |
+| C-R02 | H03 좌표 변경, PeekPosition·H09 결과 복구 |
+| C-R03 | C04 소비·소진 삭제, Inventory Instance·수량·소유자 및 C03 신규 ID 복구 |
+| C-R04 | C06 추가·제거 및 H06 만료, C3의 H07 쿨다운 복구 |
+| C-R05 | 치명 피해로 HP=0·IsAlive=false에 도달한 실제 사망 상태 복구 |
+| C-R06 | 동일 16개 Entity에 대한 광역 피해·이동을 한 틱에서 실행하고 원자적 복구 |
+| C-R07 | C08 다중 QuestReward 지급 중 FailAfter=1 주입, 진행도·지급 행·NextId 복원 및 재시도 |
+| C-R08 | 커밋 이력에서 1턴·N턴 이전 목표 해시와 Tick·Turn·PRNG·ID 복구, 깊이 경계 |
+| C-R09 | 반복 Undo/Redo의 목표 해시 및 경계 무변경 |
+| C-R10 | 과거 상태에서 실패 분기의 기존 Redo 유지, 정상 새로운 분기의 Redo 폐기 및 신규 체크포인트 |
+
+기대 상태는 독립 Collection 기준 실행과 초기·커밋별 Canonical SHA-256으로 대조한다. 추가 회귀는 참조가 많은 Entity 삭제·복구, 높은 Int64 Tick, 상위 비트를 포함한 UInt64 난수 상태, 세 ID 카운터 및 이력 Cursor 저장·재개방·분기를 포함한다. 실제 실행 계약과 비교군별 지원 범위는 [Phase 6 배치](../Assets/01.Scripts/Editor/ResearchCPhase6Validation.cs)의 구현을 기준으로 한다.
 
 ## 13.7 실험 변수
 
@@ -1218,6 +1228,10 @@ MutationRate는 한 턴 동안 변경되는 고유 Runtime Entity의 비율로 �
 SQLite Savepoint는 커밋된 과거 상태의 자동 복구 또는 Redo 기능을 제공하는 것으로 간주하지 않는다.
 
 RocksDB Snapshot 역시 독립적인 Undo/Redo 구현과 동일하게 취급하지 않는다.
+
+Phase 6에서는 C# Command Pattern의 명령별 이전 상태 및 실제 명령 재실행, Delta Snapshot의 키별 양방향 변경분, LiteDB History의 실제 BSON 문서별 이전·이후 이미지를 사용한다. C# 변경 이력의 기록 대상은 실제 대상 엔티티 및 관련 변경 레코드와 WorldState이며 복구 시 컬렉션 세션 및 보조 인덱스를 재구성한다. 이 비용과 SQLite Snapshot·Change Log 및 LiteDB의 실제 트랜잭션 비용을 연구 측정에서 각각 구분한다.
+
+C 전용 저장 형식은 원본 데이터의 DatasetId와 초기 Canonical 해시, 현재 상태·모델별 건수·파일 SHA-256, Engine·Shape·복구 방식을 기록한다. StateOnly의 Portable Runtime 데이터 및 SQLite native backup을 보호된 발행 경로 외부에서 저장·재개방한다. WithHistory의 portable 방식은 유지한 체크포인트 상태와 정확한 typed 명령 입력·기대 상태를 저장하며 실제 비교 전략을 다시 생성하고 가장 오래된 체크포인트부터 재생한 후 기존 Cursor를 복원한다. 이력 저장 파일의 크기와 메모리 이력 크기는 서로 다른 지표다.
 
 ## 13.9 측정 지표
 
@@ -1273,24 +1287,26 @@ RocksDB Snapshot 역시 독립적인 Undo/Redo 구현과 동일하게 취급하�
 
 실제 소스를 확인하여 호환성을 검토한 뒤 필요한 부분만 수정한다.
 
-Phase 7 연동 시 `QueryResult.IsEquivalentTo`가 공통 컬럼만 비교하는 경로와, 엔진 간 검증 실패 후에도 측정 로그의 `Status`가 `Success`일 수 있는 경로를 함께 검증한다. V2 측정에서는 필수 컬럼의 누락·타입·값을 검사하고 검증 실패 표본을 유효한 성능 결과에서 제외한다. [결과 비교](../Assets/01.Scripts/Query/QueryResult.cs) · [A안 검증 및 로깅](../Assets/01.Scripts/Bulk%20Loading/BenchmarkTestManager.cs)
+Phase 7의 V2 경로는 `QueryResult.IsEquivalentToStrict` 및 `MResultAdapter`의 명시적 결과 스키마에 따라 필수 컬럼·타입·값·행 수·정렬·Scalar를 대조한다. `BenchmarkTestManager`의 V1 검증 불일치 로그는 `VerificationFailed`로 기록한다. 새 V2 측정에는 `BenchmarkRunner.MeasureQuerySession`의 선택적 결과 검증 콜백을 적용하여 워밍업 및 실제 측정 반복마다 독립 기대 결과를 비교하고, 불일치한 표본은 유효 성능 집계에서 제외한다. 검증 콜백의 시간과 관리 할당량은 조회 측정 구간에서 제외한다. A-01 반복 적재에서도 모델 건수와 MasterHashV1을 대조한다. [결과 비교](../Assets/01.Scripts/Query/QueryResult.cs) · [A안 검증 및 로깅](../Assets/01.Scripts/Bulk%20Loading/BenchmarkTestManager.cs) · [Phase 7 배치](../Assets/01.Scripts/Editor/ResearchAPhase7Validation.cs)
 
 ## 14.3 테스트 목록
 
 | ID | 테스트 |
 | - | - |
-| A-01 | 전체 Bulk Load |
-| A-02 | PK 단건 조회 |
-| A-03 | 범위 조건 조회 |
-| A-04 | 복합 조건 조회 |
-| A-05 | 조건 검색 및 정렬 |
-| A-06 | 아이템 효과 관계 조회 |
-| A-07 | 다중 관계 조회 |
-| A-08 | 부분 필드 Projection |
-| A-09 | 데이터 집계 |
-| A-10 | 가변 속성 조회 |
+| A-01 | Master 12개 모델 중 활성 모델의 전체 typed 불변 적재, 모델별 건수·키·참조·MasterHashV1 |
+| A-02 | 정의 PK 또는 관계 복합 PK의 전체 필드 단건 조회, 없는 키는 성공·0행 |
+| A-03 | ItemId 닫힌 구간 검색, item_id·name·price·rarity, ItemId 오름차순 |
+| A-04 | Weapon·Rarity>=Rare·RequiredLevel<=40 복합 필터, item_id·name·item_type·rarity·required_level·price, ItemId 오름차순 |
+| A-05 | A-04 동일 필터 및 컬럼, Price ASC/DESC와 ItemId ASC 보조 정렬 |
+| A-06 | ItemDefinition→ItemEffectLink→EffectDefinition inner join, 아이템/효과 필드와 EffectId 오름차순 (C2~C3) |
+| A-07 | QuestDefinition→QuestReward→ItemDefinition inner join, ItemEffectLink→EffectDefinition LEFT JOIN, 효과 없는 보상 유지 및 ItemId/EffectId 순 (C3) |
+| A-08 | ItemId 기준 price Int32 단일 Scalar/컬럼, 없는 키는 0행·Scalar 미설정 |
+| A-09 | 동일 복합 필터의 Count 및 Sum(price) 한 행, Int64·nullable Int64 |
+| A-10 | MasterAttributeFixtureV1의 ItemId/AttributeId·존재 여부·명시적 종류·값 |
 
-Phase 7에서 A-09의 집계 결과 타입과 빈 결과 의미, A-10의 Master 가변 속성 계약을 확정한다. 현재 C3의 `EntityAttribute`는 Runtime 데이터에 속한다.
+실제 입력 키, 출력 컬럼·타입, 정렬 및 경계 사례는 [MasterQuery.cs](../Assets/01.Scripts/ResearchA/MasterQuery.cs)와 [MasterQueryWorkload.cs](../Assets/01.Scripts/ResearchA/MasterQueryWorkload.cs)의 공통 계획 및 독립 기대 결과를 사용한다. A-01은 [MasterBulkLoad.cs](../Assets/01.Scripts/ResearchA/MasterBulkLoad.cs), A-10은 [MasterAttributeFixture.cs](../Assets/01.Scripts/ResearchA/MasterAttributeFixture.cs)의 실제 구현을 재사용한다.
+
+A-09는 동일 복합 조건의 `COUNT(*)` Int64 및 `SUM(price)` nullable Int64 두 컬럼을 한 행으로 반환한다. 빈 입력은 Count=0, Sum=null이다. A-10은 별도 `MasterAttributeFixtureV1`의 양수 `(ItemId, AttributeId)` 키와 Integer(Int64)·Real(Double)·Text·Boolean·Null의 명시적 종류를 사용한다. 존재 여부와 명시적 null, 0, false, 문자열 "0"을 구분한다. C3의 `EntityAttribute`는 Runtime 모델이며 정식 V2 Master의 A-10은 미지원으로 기록한다. 기존 발행 Master 스키마는 유지한다.
 
 ## 14.4 비교 엔진
 
@@ -1516,6 +1532,26 @@ Unity -batchmode -nographics -projectPath "<임시 프로젝트>" -executeMethod
 Unity -batchmode -nographics -projectPath "<임시 프로젝트>" -executeMethod ResearchDataValidation.RunPhase1 -logFile "<Phase 1 로그>"
 ```
 
+### 연구 A·B·C 집중 검증 배치
+
+`<입력 루트>`는 `V2/`와 기존 V1 포맷별 폴더를 포함한 StreamingAssets 루트다. 아래 예시는 Unity Editor의 소규모 검증용 실행이다. 보고 경로는 입력 및 Assets 밖의 독립 경로를 사용하며, 기존 발행 DB는 읽기 전용 또는 격리 복제본에서 사용한다.
+
+```text
+Unity -batchmode -nographics -projectPath "<임시 프로젝트>" -executeMethod ResearchBPhase4Validation.RunPhase4 -sme4InputRoot "<입력 루트>" -sme4ReportRoot "<보고 경로>" -sme4Scales S100,S1K -sme4Complexities C3_High -sme4Ops H07,H09 -sme4Warmup 16 -sme4Measure 32 -sme4Batch 16 -logFile "<Phase 4 로그>"
+Unity -batchmode -nographics -projectPath "<임시 프로젝트>" -executeMethod ResearchBPhase5Validation.RunPhase5 -sme5InputRoot "<입력 루트>" -sme5ReportRoot "<보고 경로>" -sme5Mode Verify -sme5Scales S100,S1K -sme5Complexities C3_High -sme5Ops C01,C02,C10,Mixed -sme5MixedWarmup 4 -sme5MixedMeasure 12 -sme5CommandsPerTick 100 -sme5ActiveEntities 64 -logFile "<Phase 5 로그>"
+Unity -batchmode -nographics -projectPath "<임시 프로젝트>" -executeMethod ResearchCPhase6Validation.RunPhase6 -sme6InputRoot "<입력 루트>" -sme6ReportRoot "<보고 경로>" -sme6Mode Verify -sme6Scales S100,S1K -sme6Complexities C3_High -sme6Engines Collection,OptimizedCollection,SQLiteNative/Relational,LiteDB/Document -sme6Cases R01,R08 -sme6Depths 2 -sme6Turns 3 -sme6CommandsPerTurn 4 -sme6BudgetSeconds 600 -logFile "<Phase 6 로그>"
+Unity -batchmode -nographics -projectPath "<임시 프로젝트>" -executeMethod ResearchAPhase7Validation.RunPhase7 -sme7InputRoot "<입력 루트>" -sme7ReportRoot "<보고 경로>" -sme7Mode Both -sme7Scales S100,S1K -sme7Complexities C3_High -sme7Engines SQLiteNative/Relational,LiteDB/Relational -sme7Cases A-01,A-08 -sme7QueryWarmup 0 -sme7QueryMeasure 2 -sme7BulkWarmup 0 -sme7BulkMeasure 2 -sme7BudgetSeconds 75 -logFile "<Phase 7 로그>"
+```
+
+| 진입점 및 구현 | 선택 실행 |
+| --- | --- |
+| [Phase 4](../Assets/01.Scripts/Editor/ResearchBPhase4Validation.cs) | `-sme4Ops` 및 반복·배치 크기 제한 |
+| [Phase 5](../Assets/01.Scripts/Editor/ResearchBPhase5Validation.cs) | `-sme5Mode Verify/Measure/Both/Regression`, `-sme5Ops`, `-sme5Engines`, `-sme5Shapes`, Cold·Mixed 반복 수 |
+| [Phase 6](../Assets/01.Scripts/Editor/ResearchCPhase6Validation.cs) | `-sme6Cases`에 `HistorySave` 등 저장 검증 선택, `-sme6Strategies`, `-sme6Depths`, `-sme6UndoRedoCycles`, `-sme6Smoke`, `-sme6BudgetSeconds`. 정식 Measure 실행기는 후속 범위 |
+| [Phase 7](../Assets/01.Scripts/Editor/ResearchAPhase7Validation.cs) | `-sme7Mode Verify/Measure/Both/Regression`, `-sme7Version V1/V2/Both`, `-sme7V1Root`, `-sme7V1Complexities`, `-sme7Engines`, `-sme7Shapes`, `-sme7Cases`, 반복 수 및 시간 예산 |
+
+실제 측정 환경·실행 명령·통과 수와 미실행 범위는 §19의 Phase별 기록을 참조한다. 초기 설계 검증용 프로토타입과 기존 측정값은 [A·B·C 연구 설계 검증 보고서](RESEARCH_ABC_EXPERIMENT_REPORT.md)에 이력으로 보존한다.
+
 # 17. 데이터셋 명명 및 저장 규칙
 
 ## 17.1 기존 데이터셋 보호
@@ -1655,6 +1691,9 @@ S100K 메모리 증적은 쓰기 0/36개, 재개방 25/36개다. 재개방 구�
 - Phase 3.7 배치는 `-sme37ReportRoot` 아래에 출력 경로·실행 환경·빌드 버전으로 구분한 증적 디렉터리를 만든다. 이전 쓰기 측정은 같은 증적 범위에서 DB와 Manifest의 SHA-256이 모두 같을 때 이어받는다. 기존 형식으로 남은 증적은 그대로 보관하고, 기존 DB는 새 범위에서 읽기 전용으로 재개방 검증할 수 있다.
 - 발행 또는 검증 전용 실행 중 증적 디렉터리에 `cancel.request`를 만들거나 `-sme37CancelFile`로 지정한 파일을 만들면 다음 안전 지점에서 중단한다. 취소·OOM이 발생한 항목과 이후 미실행 항목을 기록한다. 재개 전 취소 파일을 제거한다. 기존 `StreamingAssets`와 읽기 전용 후보 경로를 발행·보고·별도 측정 위치로 사용할 수 없다.
 - `-sme37Mode Regression`은 격리된 S100 fixture에서 이 보호 동작과 여섯 저장 조합의 대표 변경·롤백을 확인한다.
+- S100K의 쓰기 메모리 증적은 검증된 발행물을 재사용하는 경우 별도 빈 측정 루트에서 동일 요청을 발행하여 확보한다. Canonical 생성 직전부터 반환까지, 최초 Write 진입부터 staging DB 종료 및 ReadBack 진입까지, 최종 VerifyPublished 재개방부터 검증 완료까지의 세 구간을 분리한다. 동일 PID의 구간별 샘플과 최대 관측치를 기록하며 측정용 묶음은 144개 발행 집계에 중복 포함하지 않는다.
+- 재개용 [Phase 3.7 배치](../Assets/01.Scripts/Editor/ResearchDataPhase37Validation.cs)는 `-sme37Mode BuildAndVerify/VerifyOnly/Representative/Regression`, `-sme37OutputRoot`, `-sme37ReportRoot`, `-sme37CandidateRoot`, `-sme37MeasureRoot`, `-sme37CancelFile`, `-sme37Scales`, `-sme37Complexities`, `-sme37Distributions`, `-sme37Stores`, `-sme37Source`를 제공한다. 정상 원본을 후보로 사용하여 빈 격리 출력 루트에서 발행하거나, 원래 StreamingAssets를 `VerifyOnly`로 검증한다.
+- 각 논리 요청의 독립 기준 Canonical 해시·논리 건수·분포를 여섯 저장 조합에 공유한다. S100K는 한 번에 한 Canonical 요청과 한 조합의 복원 상태만 유지한다. 조합 키 `(Seed, Format, Shape, Scale, Complexity, Distribution)`별 증적을 남겨 중단 이후 최초 출처와 검증 실패를 추적한다. 같은 키의 재개 기록은 현재 DB·Manifest SHA-256과 실제 최종 재개방 결과에 따라 갱신한다.
 - 기존 V1 및 Phase 1~3.6 회귀 테스트, Unity 컴파일, 실패·취소·충돌 보호를 검증한다.
 - 소규모 C2 데이터에서 HP 조회·변경, 좌표 갱신, 인벤토리 변경, 복합 트랜잭션 실패 복구의 대표 연산을 여섯 조합에 대해 확인한다. 이는 스키마 적합성 검증이며 B안 성능 벤치마크가 아니다. 원본 발행 파일은 변경하지 않는다.
 - 144개 모두 통과하고 나머지 회귀·대표 연산 검증을 마치면, 결과를 문서화하고 개발자 확인을 거쳐 V2 스키마를 확정한다. 이때 Phase 3.7을 완료한다.
@@ -1663,7 +1702,7 @@ S100K 메모리 증적은 쓰기 0/36개, 재개방 25/36개다. 재개방 구�
 
 우선순위: P0
 
-사용자 요청에 따라 Phase 3.7 전수 검증에 앞서 검증된 발행물로 Phase 4에 착수한다. 최초 검증은 Seed 42 S100 C1~C3/FixedV1의 여섯 저장 조합을 사용한다. S10K/C2/FixedV1은 후속 대표 측정 입력이다. 잔여 S100K 11개 발행과 메모리 증적, V2 스키마 확정은 Phase 3.7에서 추적한다. [Phase 4 구현·검증 인계](RESEARCH_B_PHASE_4_HANDOFF.md)
+사용자 요청에 따라 Phase 3.7 전수 검증에 앞서 검증된 발행물로 Phase 4에 착수했다. 최초 검증은 Seed 42 S100 C1~C3/FixedV1의 여섯 저장 조합을 사용했다. S10K/C2/FixedV1은 후속 대표 측정 입력이다. 잔여 S100K 11개 발행과 메모리 증적, V2 스키마 확정은 Phase 3.7에서 추적한다.
 
 - Collection 기준군 구현
 
@@ -1751,6 +1790,18 @@ S100K 메모리 증적은 쓰기 0/36개, 재개방 25/36개다. 재개방 구�
 
 - 저장 및 재로드 검증
 
+### 2026-12-22 구현 및 검수 보완
+
+- 구현 진입점은 `ResearchCPhase6Validation.RunPhase6`이다. 기존 B안의 Hot/Cold·PerTick 트랜잭션, WorldState 및 V2 읽기 경로를 재사용하며 `ResearchC/`에 CheckpointHistory, HistoryRunner, SQLite Savepoint/Change Log/Snapshot, C# DeepCopy/Command/Delta, LiteDB Transaction/History, C 전용 PortableState/GameSave를 구성했다.
+- 최초 S100/C3 검증에서 C-R04 해시 불일치 3건이 있었고 프로브에서 쓰기 연산을 제거한 후 11개 경로 모두 통과했다. 후속 전체 비교 경로 배치는 153개 통과·실패 0개, 시간 예산 초과로 미실행 16개, 당시 미구현 전략 3개 및 종료 코드 3이었다. 해당 이전 결과와 이번 집중 회귀 기록은 별개다.
+- 보완 구현은 LiteDB History와 C# Command/Delta를 실제 대상 데이터의 키별 before/after 기록으로 연결하고, Command Redo는 실제 typed 명령 재실행 결과를 대조한다. 예상하지 않은 거부·미지원 결과 또는 실패한 턴의 상태·이력·Cursor를 복구하고 호출자 소유 열린 트랜잭션에서 새 턴을 거부한다. SQLite C-R01~07에서 실제 Savepoint rollback/release 경계를 사용하고 선택 필터·미실행 항목 집계도 보완했다.
+- C 전용 저장의 보호된 원본 루트에 대한 쓰기 차단, 초기 해시·엔진·Shape·시드·분포·모델별 건수, 등록 파일 및 중복 JSON 필드, 체크포인트 World 메타데이터를 검증한다. SQLite native 저장은 세션 전용 인덱스를 제외한 실제 파일을 다시 읽어 Portable 상태의 전체 Canonical 해시와 대조한 뒤 발행한다. 신규 WithHistory portable 방식은 유지된 체크포인트의 typed Trace·결과 상태를 함께 보존하고 실제 복구 전략에서 재생한다.
+- 빠른 집중 배치 `20261222T091354Z-7988fa`는 Unity 6000.3.14f1, Seed 42/FixedV1, S100·S1K/C3, Collection·OptimizedCollection·SQLite Native Relational·LiteDB Document에서 깊이 2, 3턴·4명령/턴으로 C-R01·C-R08, 실패 계약, Portable·Native·WithHistory 정상/손상 파일 검증을 실행했다. 총 **68개 통과·실패 0개·미실행 0개·종료 코드 0(293.15초)**. 연구 사례는 Scale별 22개 통과이며 이 중 새 LiteDB History, C# Command 및 Delta의 복구 5개 경로가 각각 통과했다. 실제 저장/재개방 SHA-256은 S100 `1432aa02619307f112a13cf2654e547e071fa18d2b42087f32b6ed7da5d9d32e`, S1K `e0446b95a7356ed69f5c6b733bcfc3ffafb72fd8a095c610625336c2020cf2fa`로 각 Scale의 4개 Portable 및 1개 SQLite Native 비교 경로에서 일치했다. 이 배치는 CSharpDeepCopy의 이전 형식 WithHistory 저장·재개방·분기도 통과했다.
+- 최종 portable 이력 형식(HistoryFormatVersion=2)의 S100 집중 재개방 배치 `20261222T091948Z-02e7a5`는 **21개 통과·실패 0개·미실행 0개·종료 코드 0(121.31초)**였다. CSharpDeepCopy·Command·Delta, SQLite Snapshot·ChangeLog(Native Relational), LiteDB History(Document·Sparse)의 7개 방식/경로에서 저장된 중간 커서 해시 `1432aa02619307f112a13cf2654e547e071fa18d2b42087f32b6ed7da5d9d32e`와 실제 Undo/Redo 후 분기 해시 `8f027109afe75a7e16c9e2e6da934579e48640716a808c80ca869f3686c3c653`가 일치했다. Native DB 파일의 WorldState를 바꾼 뒤 Manifest 파일 해시·크기를 다시 계산해도 실제 논리 해시 불일치로 거부했다.
+- 최신 S1K 이력 저장 대표 배치 `20261222T092252Z-fe1e2a`는 CSharpCommand/Collection 경로에서 **6개 통과·실패 0개·미실행 0개·종료 코드 0(49.78초)**였다. 저장 커서 해시 `e0446b95a7356ed69f5c6b733bcfc3ffafb72fd8a095c610625336c2020cf2fa` 및 새 세션 복구 후 분기 해시 `84cb85c8364a61352fd43910a3027079c239b5afb6d93fc85b19ecb1ec2924cf`를 독립 기준과 대조했다. 위 3개 집중 배치의 개별 검증·입력 확인 항목은 합계 95개 통과, 실패 0개였다.
+- Unity 격리 프로젝트 `Temp/Phase6Codex`에서 기존 프로젝트의 정상 패키지 캐시를 사용해 UI/TestRunner 패키지 참조 오류를 회피했고, 기존 Newtonsoft 버전에서 지원하지 않는 중복 속성 검증 API는 strict reader로 대체하여 실제 Unity 컴파일에 성공했다. 증적은 `Logs/ResearchCPhase6-20261222/<RunId>/phase6-report.json`, `phase6-report.md`, `phase6.log`와 같은 로그 루트의 `phase6-quick.log`, `phase6-history-save.log`, `phase6-history-s1k.log`에 보존했다.
+- 이번 집중 배치는 기존 A안·V2 생성기/Mapper/Format Builder 및 V1·V2 발행물을 수정하지 않았다. 실제 검증 입력은 배치 전후 SHA-256이 일치했다. Phase 5 보존 증적과 대조한 전체 StreamingAssets 파일 목록 1,826개(`V2.meta` 포함)는 추가·누락 0개, V1 S100·S1K 파일 660개 및 V2 S100·S1K/C3 DB·Manifest 48개 SHA-256이 일치했다. 대용량 파일 전체 해시 재계산은 이번 빠른 검증 범위에서 제외했다. 신규 파일의 .meta는 Unity가 생성한 값을 보존했다. Phase 6 전체 Scale/Shape/Complexity·HistoryDepth 행렬, Phase 4/5 전수 회귀 및 Phase 6 정식 성능 측정 실행기(`Measure`)는 미완료이며 Phase 7은 착수하지 않았다.
+
 ## Phase 7 — 연구 A안 연동
 
 우선순위: P2
@@ -1765,7 +1816,27 @@ S100K 메모리 증적은 쓰기 0/36개, 재개방 25/36개다. 재개방 구�
 
 - 기존 연구 결과와 V2 결과 분리
 
+### 구현 및 집중 검증 기록 (2026-12-22)
+
+- `ResearchA`의 Master 명시적 스키마, 실제 조회 세션, 독립 C# 기준 구현, Master 전용 Bulk Loader를 기존 `QuerySpec`, `IQueryBenchmarkSession`, `IDataLoader<T>`, `BenchmarkRunner`에 연결했다. SQLite Native·ORM × Relational/Document/Sparse와 LiteDB × 3 Shape의 9개 경로에서 실제 SQL·JSON·BSON을 읽는다. Sparse의 Master는 기존 기본 테이블/컬렉션을 사용한다. RocksDB 및 기존 쿼리·적재는 V1 비교군으로 유지한다.
+- A-01은 12개 Master 모델의 typed 불변 적재 결과를 검증한다. A-02~09는 PK(복합 키 포함), 범위, 복합 조건, 동점 정렬, 아이템 효과, 퀘스트 다중 관계, Projection, 집계를 지원한다. `MasterHashV1`은 Complexity 및 Master와 고정 빈 Runtime의 Canonical 해시에 `SQLiteMemoryEngine.MasterState.V1` 도메인 태그를 적용한다. 같은 프로파일·복잡도에서 S100·S1K의 Master 해시와 모델별 건수가 일치해야 한다.
+- A-10의 6개 격리 저장 조합을 9개 엔진 경로로 재개방한다. Boolean 값 슬롯은 0/1만 허용하며 필수 BSON 타입 및 값 필드 누락, 문서 구조와 논리 키·소유자 참조 불일치, 비유한 Real, JSON 타입 태그 변조를 거부한다. 명시적 Null과 실제 누락을 독립 검증한다.
+- 검수 보완에서는 보고서의 DB·Manifest SHA-256 키를 전체 경로로 기록해 포맷 간 동일 파일명 충돌을 해소했다. V2 쿼리 측정 반복의 실제 결과와 A-01 반복 적재 해시를 각각 검증한다. 알 수 없는 엔진·Shape 충돌을 거부하고, 배치 예산을 넘긴 조합과 케이스를 `NotStarted` 또는 `Timeout`으로 기록하여 성공 집계에서 제외한다. 결과 파일의 실패 상태도 Markdown에 표시한다.
+- 배치 진입점은 `ResearchAPhase7Validation.RunPhase7`이다. `-sme7InputRoot`, `-sme7ReportRoot`, `-sme7Mode Verify|Measure|Both|Regression`, `-sme7Version V1|V2|Both`, `-sme7Scales`, `-sme7Complexities`, `-sme7Engines`, `-sme7Shapes`, `-sme7Cases`, `-sme7QueryWarmup`, `-sme7QueryMeasure`, `-sme7BulkWarmup`, `-sme7BulkMeasure`, `-sme7BudgetSeconds`로 집중 실행 가능하다. V1은 `-sme7V1Root`와 `-sme7V1Complexities`를 받으며 격리 복제본에서 회귀를 검증한다. 실행별 `phase7-report.json`, `phase7-report.md`, `phase7.log`를 보호된 발행 루트 밖에 기록한다.
+- Claude Code 초기 S100/C3 대표 Verify 배치 `20261222T100416Z-fb58b7`은 115개 통과, 실패 0개, 미지원 3개였다. 이후 전체 9개 경로 배치 `20261222T100500Z-75397d`는 A-01~09의 엔진별 31개 사례가 모두 통과했지만 동일 파일명 해시 키 충돌로 보고서 생성에 실패했다. `20261222T101126Z-8c4412` 재실행도 같은 충돌로 실패했다. 전체 경로를 유지하는 SHA-256 증적 규칙으로 수정했다.
+- Claude Code 후속 배치 `20261222T101836Z-f4616e`는 S100/C1~C3의 9개 엔진/Shape 경로를 실행하여 720개 통과, 실패 0개, 미지원 54개, 미실행·누락 0개, 종료 코드 0(573.1초)으로 보고서 저장까지 완료했다. C1/C2/C3의 Master는 각각 5,600/13,500/19,800건이고, 각 Complexity의 DB·Manifest 12개에 대한 SHA-256 증적을 기록했다. 이 배치의 측정 증적은 최종 반복별 오답 검증 보완 이전 실행으로 보존한다. 해당 보고서와 로그를 `Logs/ResearchAPhase7-20261222/Claude-20261222T101836Z-f4616e/`에 복사했다.
+- Unity 6000.3.14f1의 격리 Editor 프로젝트 `Temp/Phase6Codex`에서 보완 회귀 `20261222T102248Z-9a50ef`는 24개 통과, 실패 0개, 종료 코드 0(2.9초)이다. 동일 파일명 보고서 직렬화, 잘못된 엔진 선택·Shape 충돌, 두 번째 실제 측정 반복의 오답 배제, A-10 9개 비교 경로 및 SQLite·LiteDB 손상 파일 회귀가 통과했다.
+- S100/C3 전체 Verify `20261222T102356Z-4c74f9`는 통과 181개, 실패 0개, 미실행 125개, 종료 코드 3(102.2초)으로 100초 예산에서 중단했다. 6개 저장 조합 DB·Manifest 12개에 대한 해시 증적이 최종 JSON에 저장됐다. 이 결과는 예산 제한 및 부분 정합성 증적이다.
+- S100·S1K/C3 집중 Measure `20261222T102558Z-22d974`는 SQLite Native/ORM Relational 및 LiteDB Document의 A-01·A-08·A-09 검증과 측정에서 45개 통과, 실패·미실행 0개, 종료 코드 0(45.5초)이다. 워밍업 0회, 측정 2회로 축소했으며 18개 측정 항목이 유효했다. 두 Scale의 Master는 각각 19,800건, MasterHashV1 `9f8cd4306921f09b77eaec5452654f695d7c7328dd6651fd35bb54210176d361`로 일치했다.
+- V1 S100·S1K/C2 Relational 회귀 `20261222T102725Z-72069c`는 Case A~D의 4개 엔진 32개 쿼리, 등록 Bulk Load 6개와 원본 보존 확인 1개로 총 39개 통과, 실패 0개, 종료 코드 0이었다. 기존 Registry의 SQLite Native Bulk Load 미등록 2개는 미지원으로 기록했다. 실제 입력 원본 70개 파일의 전후 SHA-256이 일치했다.
+- 최종 소스의 집중 Both 배치 `20261222T102832Z-fba6b0`는 S100·S1K/C3 SQLite Native Relational·LiteDB Relational의 A-01·A-08 및 공통 회귀에서 39개 통과, 실패·미실행 0개, 종료 코드 0(33.7초)을 기록했다. 동일한 파일명의 DB·Manifest 4개씩을 각 Scale별 전체 경로로 구분했다. 측정 2회씩의 Bulk 결과 해시 및 실제 조회 결과 검증, 동일 Master 지문이 일치했다.
+- 최종 강제 예산 회귀 `20261222T102926Z-0152c3`는 0.001초 제한에서 회귀 14개, S100·S1K 각각 데이터 확인 2개와 요청 케이스 4개로 총 26개를 `NotStarted`로 기록했다. 실행 성공·실패·누락은 모두 0개, 예상 종료 코드 3이었다. 미실행 입력은 해시 검증 `Skipped`로 표시하며 보고서 자체는 정상 생성됐다.
+- 보존 검증은 착수 전후 `preservation-before.csv`와 `preservation-after.csv`의 전체 StreamingAssets 1,826개 경로·크기·수정시각 및 S100·S1K 파일 1,020개(V1 660개, V2 360개)의 SHA-256을 비교해 변경·누락 0개를 확인했다. 기존 V1 Query Engine·Bulk Load 등록 및 RocksDB 코드, V2 Canonical 생성기/Mapper/Builder, 연구 B/C 소스는 그대로 유지했다. 기존 공용 진입점에는 V2 계획·엄격 비교 및 선택적 반복 결과 검증 기능과 검증 실패 로그 판정만 필요한 범위로 확장했다. 대용량 발행 파일의 전체 SHA-256 재계산은 생략했다.
+- 위 Codex 배치의 증적은 `Logs/ResearchAPhase7-20261222/<RunId>/` 및 해당 로그 루트의 Unity 배치 로그에 보존한다. Phase 7의 연동 구현과 집중 회귀 검증을 완료했다. S1K 전체 비교 경로, S10K/S100K, 전체 Scale·Complexity·Distribution 성능 행렬과 논문용 최종 측정은 후속 실험 범위에 있다. Phase 3.7의 남은 발행물, Phase 6 정식 성능 행렬 및 Phase 8 계획은 유지한다.
+
 ## Phase 8 — 최종 통합 실험 환경 구축 및 연구 검증
+
+Phase 0~7의 구현·검증 기록을 기준으로 Phase 8은 별도의 후속 개발 브랜치에서 진행한다.
 
 Phase 6의 상태 저장·복구와 Phase 7의 Master Data 연동이 완료된 후 A·B·C안 전체를 동일한 Unity 환경에서 직접 체험하고 정량적으로 비교할 수 있는 최종 연구용 애플리케이션을 구축한다. 자동 검증, 실제 게임 플레이, DB 상태 관찰, Standalone 빌드 검증 및 보고서·논문용 결과 추출을 하나의 연구 흐름으로 연결한다.
 
@@ -2067,4 +2138,4 @@ Phase 0~3.6에서 검증한 데이터 기반을 사용해 요청된 단계만 �
 
 # 설계 검증 상태
 
-이 문서는 Phase 0~3.6의 구현 계약, Phase 3.7의 진행 상황, Phase 4~5의 구현·검증 결과 및 Phase 6~8 계획을 기록한다. Unity Editor의 데이터 배치 결과와 실행 범위는 §16.5 및 Phase 4~5 구현 기록에 있다. 워크로드 비율, 기본 측정 횟수, 프레임 예산은 후속 벤치마크의 설정과 목표다. Phase 8의 게임 플레이 샌드박스, 모니터링, 통합 벤치마크, Standalone 검증 및 최종 연구 결과 내보내기는 구현 예정이며 현재의 임시 샌드박스와 구분한다.
+이 문서는 Phase 0~3.6의 구현 계약, Phase 3.7의 진행 상황, Phase 4~7의 구현·집중 검증 결과 및 Phase 8 계획을 기록한다. Unity Editor의 데이터 배치 결과와 실행 범위는 §16.5 및 Phase 4~7 구현 기록에 있다. 워크로드 비율, 기본 측정 횟수, 프레임 예산은 후속 벤치마크의 설정과 목표다. Phase 8의 게임 플레이 샌드박스, 모니터링, 통합 벤치마크, Standalone 검증 및 최종 연구 결과 내보내기는 구현 예정이며 현재의 임시 샌드박스와 구분한다.

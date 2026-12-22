@@ -21,6 +21,7 @@ namespace SQLiteMemoryEngine.ResearchB
     sealed partial class NativeStatement
     {
         public void Long(int index, long value) => Check2(raw.sqlite3_bind_int64(stmt, index, value), "bind int64");
+        public void Blob(int index, byte[] value) => Check2(raw.sqlite3_bind_blob(stmt, index, value), "bind blob");
         public void Text(int index, string value) => Check2(raw.sqlite3_bind_text(stmt, index, value), "bind text");
         public int ColumnCount => raw.sqlite3_column_count(stmt);
         public string ColumnName(int i) => raw.sqlite3_column_name(stmt, i).utf8_to_string();
@@ -57,6 +58,7 @@ namespace SQLiteMemoryEngine.ResearchB
                     case float v: s.Real(i + 1, v); break;
                     case double v: s.Real(i + 1, v); break;
                     case string v: s.Text(i + 1, v); break;
+                    case byte[] v: s.Blob(i + 1, v); break;
                     default: throw new ArgumentException($"지원하지 않는 바인딩 타입 {args[i]?.GetType().Name}");
                 }
             }
