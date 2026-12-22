@@ -9,7 +9,7 @@
 | 데이터 스키마 버전 | V2 |
 | 연구 우선순위 | B → C → A |
 | 주요 개발 환경 | Unity / C# |
-| 문서 상태 | Phase 0~3.6 구현·검증 완료. Phase 3.7은 Seed 42 데이터셋 133/144개 발행·재개방 검증 통과, 전수 검증 미완료. Phase 4 Hot-Path 및 Phase 5 Cold/Mixed 구현과 S100·S1K 집중 회귀 검증 통과. Phase 6 미커밋 및 이력 복구·저장 구현과 S100·S1K 대표 정합성 검증 통과, 전체 행렬 및 성능 측정 미완료. Phase 8에 Standalone 게임 실험 환경 및 A·B·C 통합 벤치마크·연구 결과 내보내기 계획 추가 |
+| 문서 상태 | Phase 0~3.6 구현·검증 완료. Phase 3.7은 Seed 42 데이터셋 133/144개 발행·재개방 검증 통과, 전수 검증 미완료. Phase 4 Hot-Path 및 Phase 5 Cold/Mixed 구현과 S100·S1K 집중 회귀 검증 통과. Phase 6 미커밋 및 이력 복구·저장 구현과 S100·S1K 대표 정합성 검증 통과, 전체 행렬 및 성능 측정 미완료. Phase 8에 Standalone 게임 실험 환경 및 A·B·C 통합 벤치마크·연구 결과 내보내기를 구현하고 Smoke·Quick(S100·S1K) 및 후속 V1/V2 집중 회귀 검증 완료(Phase 8 구현·검증 기록 참조), 대규모 측정·시각 검수·직접 플레이 검토 미완료 |
 | 검증 환경 | Unity 6000.3.14f1 Editor 배치 |
 | 주요 사용 대상 | 개발자, Codex, Claude Code |
 
@@ -1836,11 +1836,11 @@ S100K 메모리 증적은 쓰기 0/36개, 재개방 25/36개다. 재개방 구�
 
 ## Phase 8 — 최종 통합 실험 환경 구축 및 연구 검증
 
-Phase 0~7의 구현·검증 기록을 기준으로 Phase 8은 별도의 후속 개발 브랜치에서 진행한다.
+Phase 0~7의 구현·검증 기록을 기준으로 Phase 8은 별도의 후속 개발 브랜치에서 구현·대표 검증을 완료했다(2026-12-22). 아래 8.1~8.6은 연구 환경의 설계 목표이며, 실제 제공 범위와 검증 상태는 마지막 구현·검증 기록을 따른다.
 
 Phase 6의 상태 저장·복구와 Phase 7의 Master Data 연동이 완료된 후 A·B·C안 전체를 동일한 Unity 환경에서 직접 체험하고 정량적으로 비교할 수 있는 최종 연구용 애플리케이션을 구축한다. 자동 검증, 실제 게임 플레이, DB 상태 관찰, Standalone 빌드 검증 및 보고서·논문용 결과 추출을 하나의 연구 흐름으로 연결한다.
 
-현재 [ResearchSandbox.unity](../Assets/00.Scenes/ResearchSandbox.unity)는 S100·S1K 기반 임시 수동 실험 씬이다. Unity Editor에서 대표 버튼 동작과 SQLite·LiteDB 롤백 해시를 확인했으며 최종 게임 플레이 시나리오, 실시간 모니터링 및 Standalone 빌드 검증은 아직 수행하지 않았다. Phase 8에서는 검증된 세션·연산·UI 연결을 최대한 재사용한다.
+현재 [ResearchSandbox.unity](../Assets/00.Scenes/ResearchSandbox.unity)는 S100·S1K 기반 임시 수동 실험 씬이다. Unity Editor에서 대표 버튼 동작과 SQLite·LiteDB 롤백 해시를 확인했으며 이 씬은 Phase 8 구현 이전의 기록이며, 최종 게임 플레이 씬·모니터링·Standalone 빌드는 `ResearchExperiment.unity`와 아래 Phase 8 구현·검증 기록에 있다. Phase 8에서는 검증된 세션·연산·UI 연결을 최대한 재사용한다.
 
 ### Phase 8.1 — 게임 상황 기반 공통 샌드박스
 
@@ -1919,6 +1919,77 @@ CSV는 일관된 열 이름, UTF-8 인코딩, 명시적 단위 및 소수점 표
 - 대표 시나리오를 직접 플레이하고 동일 입력의 자동 재생 결과를 비교하며, Standalone 내보내기 파일과 Runner 집계가 일치하는지 확인한다.
 - 동일 실험 조건의 엔진별 시간·메모리·GC·복구 비용과 실사용 한계를 분석한다. 연구별 결론과 통합 결론은 실제 검증 및 측정 결과를 기준으로 작성한다.
 - 보고서·논문용 결과 파일과 실제 실행 빌드, 재현 조건 및 관련 로그를 보존한다. README 및 개발 문서를 최종 구현에 맞게 갱신한다.
+
+### Phase 8 구현·검증 기록 (2026-12-22)
+
+#### 확정 구현 계약
+
+- 최종 실험 씬은 [ResearchExperiment.unity](../Assets/00.Scenes/ResearchExperiment.unity)이며 Inspector에 연결된 uGUI와 `EntityView` Prefab을 사용한다. 기존 MainScene과 임시 ResearchSandbox, Phase 4~7 엔진·Editor 배치 진입점을 유지한다. 통합 런타임은 `Assets/01.Scripts/ResearchIntegration/`, Editor 진입점은 `Assets/01.Scripts/Editor/ResearchPhase8*.cs`에 있다. 기존 A의 `BulkLoadRegistry`에는 실제 적재 결과를 반환하는 `TryMeasureWithData`를 추가했으며 기존 진입점과 측정 방식은 유지한다. `FlatBuffersCompiler`의 Editor 전용 코드는 Player 컴파일에서 제외한다.
+- `PlaySession`은 기존 Hot/Cold/Mixed 연산 및 HistoryRunner를 사용한다. Open/Reset/Pause/Step/Play/Replay, 이동·공격·인벤토리 획득/소비·장비·퀘스트, H08/H10, 미커밋 Begin/Commit/Rollback, Undo/Redo·분기·Save/Load를 제공한다. 수동 명령은 열린 틱에서 실제로 실행하며 인벤토리 행 수는 C01의 `V0`로 표시한다. 열린 틱의 상태 해시·저장·재생 요청은 거부한다. `SME.PlayTrace.v2`는 실패 주입 위치, 명령 입력·결과, H08 배치 배열, 미커밋 경계·이력 이동·분기, 저장/불러오기 해시와 경로를 기록한다. 재생은 이력 및 저장 커서를 복원하고 명령별 결과와 최종 Canonical State Hash를 대조한다.
+- Master/DB/Paths 패널은 입력·출력·저장 경로, V2 Master 실제 적재와 A-02~09 조회 및 V1 Query/Bulk 선택을 제공한다. SQLite의 실제 테이블, LiteDB의 실제 컬렉션, Collection/OptimizedCollection의 현재 런타임 데이터를 10행 페이지로 보여주며, 자동 관찰은 2Hz이고 수동 갱신도 가능하다. Tick·커밋 여부·해시·이력·명령 기록 및 FPS·FrameMs·GC·관리 힙·프로세스 Working Set/Private Usage를 표시한다. Windows 메모리 값은 `K32GetProcessMemoryInfo`에서 읽고, 정식 측정 중에는 성능 관찰을 정지한다. 페이지 읽기와 관찰 토글의 상태 해시 불변을 회귀 검증했다.
+- `ExperimentPlan`/`ExperimentRunner`/`ExperimentWriter`/`ResultAuditor`는 A·B·C 단일 또는 일괄 실행의 공통 경계다. V2는 `VerifyPublished`로 발행물을 검증하고 원본 입력 해시를 기록한다. 미발행 입력은 Missing으로 남긴다. V1은 기존 `QuerySpec`·SQLite Native/ORM·LiteDB·RocksDB 조회와 벌크 로더를 격리 사본에서 사용하며 실제 벌크 적재 객체의 해시를 대조한다. `DataVersion`으로 V1/V2/Fixture를 구분한다. C-R07은 다중 퀘스트 보상 지급·롤백·중간 실패·같은 세션 재시도·중복 보상 거부를 검증하고, C-History 및 C-SaveLoad는 독립 기대 해시로 반복별 분기·저장 당시 커서 및 재개방 후 Undo/Redo/분기를 검증한다.
+- `CombinationId`는 연구·DataVersion·Case·Engine·Shape·Strategy·Scale·Complexity·Distribution·Seed/WorkloadSeed·반복·이력 파라미터·Mode/Profile을 포함한 정규화 Key의 SHA-256 앞 16자다. `PlanHash`는 계획 버전·Mode/Profile·정렬된 조합 ID의 SHA-256이다. `EnvId`에는 Unity·플랫폼·CPU/RAM·빌드 속성과 런타임 어셈블리 버전 식별자를 포함한다. 상태는 Pass, Fail, Unsupported, Missing, Skipped, Timeout, Cancelled, NotStarted로 정의한다. 종료 코드는 0(통과), 1(실패), 2(입력/예외 오류), 3(Timeout·NotStarted·Missing·Cancelled 포함)이다.
+- 재개는 동일 PlanHash·EnvId·정규화 DataRoot·조합 Key 및 입력 SHA-256, 봉인된 `attempt.json`/`samples.csv`의 SHA-256·헤더·건수를 확인한다. Pass/Unsupported 증적만 재사용한다. 조합별 완성 증적은 staging에서 게시하며 Windows의 일시적 파일 접근 실패는 제한된 재시도 및 개별 원자적 파일 게시로 복구하고 seal을 마지막에 노출한다. 기존 RunId·결과 경로 덮어쓰기를 거부한다.
+- 출력은 `run-manifest.json`, `verification.csv/json`, `research-a/b/c.csv`, `measurements.jsonl`, `samples.csv`, `summary.csv/json`, `report.md`, `figures/`, `logs/`, `attempts/`로 구성한다. UI, Editor, Player가 공통 Writer를 사용하며 Export Results는 완료 Run의 검산된 파일 또는 커밋 상태의 Play Trace JSON을 출력한다. 각 Raw 표본의 Stopwatch ticks/frequency와 SampleId·AttemptId·CombinationId·RunId를 기록한다. UTF-8 CSV, InvariantCulture 및 명시적 단위를 사용한다. 무효·워밍업 및 실패·취소 시도의 표본은 유효 성능 집계에서 제외한다. 동일 조합의 최신 시도만 요약하고, 각 Section의 통계를 별도로 계산한다. C의 Record/Undo/Redo/Restore/Branch와 Collect/SaveWrite/Load/Hydrate/SaveLoadEndToEnd를 분리한다. 백분위는 nearest-rank(`sorted[ceil(p*n)-1]`, 범위 보정), n=0의 통계 및 n=1의 표본 표준편차는 null이며 처리량은 유효 측정 시간 합계(초)를 기준으로 계산한다. `ResultAuditor`는 Writer의 통계 코드와 독립적으로 원시 표본 및 요약·Manifest·검증 파일을 다시 읽어 대조한다. 동일 비교 조건에서 상대 성능을 계산하며 V1/V2, Editor/Player, 서로 다른 구간의 시간값을 합산하지 않는다. Mono 환경의 미지원 관리 할당량은 null과 사유를 기록한다.
+
+#### 프로필과 재현 진입점
+
+| 항목 | 확정 진입점 및 사용 범위 |
+| - | - |
+| 실험 씬 | `ResearchExperiment.unity`, Unity Editor에서 직접 편집 가능. `ResearchPhase8SceneBuilder.CreateBatch`(신규 씬 생성), `UpgradeBatch`(연구 도구 패널 추가) |
+| Editor 검증 | `ResearchPhase8Validation.RunPhase8` 및 `-sme8Regression true`(자체 점검, 제어·관찰 회귀) |
+| Standalone 빌드 | `ResearchPhase8Build.BuildWindows -sme8BuildRoot <빈 출력 폴더>`; Windows x64 Mono, 비개발 빌드. Unity의 RocksDB 플러그인(`Plugins/x86_64/rocksdb.dll`)을 RocksDbSharp의 NuGet 호환 탐색 위치(`Managed/runtimes/win-x64/native/rocksdb.dll`)에도 동일 SHA-256으로 배치하며 빌드 보고서에 기록한다. |
+| 실행 모드 | `-sme8Mode Verify/Measure/VerifyAndMeasure`(통합 실행), `UiSmoke`(직렬화된 버튼 이벤트 기능 검증), `Play`(직접 플레이) |
+| 데이터·연구 선택 | `-sme8DataVersion V1/V2/Both`, `-sme8Studies A,B,C`, `-sme8Scales`, `-sme8Complexities`, `-sme8Shapes`, `-sme8Engines`, `-sme8Strategies`, `-sme8Cases`, `-sme8Seed`, `-sme8Distribution`. 기본 데이터 시드 42, V1은 연구 A 및 V1-A~D/V1-Bulk(RocksDB 포함), B/C는 V2 기반이다. |
+| 실행 프로필 및 통제 | `-sme8Profile Smoke/Quick/Coverage/Research`, `-sme8Warmup`, `-sme8Iterations`, `-sme8Depth`, `-sme8Turns`, `-sme8CommandsPerTurn`, `-sme8BudgetSeconds`, `-sme8ResumeRun`. Smoke/Quick은 S100/S1K의 대표 집중 검증, Research는 명시적 연구 조건 선택에 사용한다. UI의 Research는 선택한 Scale/Complexity를 사용한다. |
+| 입력·출력 | `-sme8DataRoot <기존 StreamingAssets 루트> -sme8ReportRoot <독립 출력 경로>`. 빌드에 대규모 발행물을 포함하지 않고 외부 발행물 또는 UI Master/DB/Paths의 데이터 경로를 사용한다. |
+
+재현 예시(격리 Unity 프로젝트 및 새 출력 폴더를 사용한다).
+
+```powershell
+Unity -batchmode -nographics -projectPath "<격리프로젝트>" -executeMethod ResearchPhase8Validation.RunPhase8 -sme8Profile Smoke -sme8Mode Verify -sme8Scales S100,S1K -sme8Studies B -sme8Engines Collection -sme8Cases H03 -sme8Regression true -sme8BudgetSeconds 45 -sme8DataRoot "<StreamingAssets>" -sme8ReportRoot "<출력>"
+Unity -batchmode -nographics -projectPath "<격리프로젝트>" -executeMethod ResearchPhase8Build.BuildWindows -sme8BuildRoot "<빈 폴더>"
+ResearchExperiment.exe -batchmode -nographics -sme8Mode VerifyAndMeasure -sme8Profile Research -sme8DataVersion V1 -sme8Studies A -sme8Scales S100,S1K -sme8Complexities C1_Low -sme8Shapes Relational -sme8Engines SQLiteNative,SQLiteORM,LiteDB,RocksDB -sme8Cases V1-A,V1-D,V1-Bulk -sme8Warmup 0 -sme8Iterations 1 -sme8BudgetSeconds 45 -sme8DataRoot "<StreamingAssets>" -sme8ReportRoot "<출력>"
+ResearchExperiment.exe -force-d3d11 -screen-width 1920 -screen-height 1080 -screen-fullscreen 0 -sme8Mode UiSmoke -sme8DataRoot "<StreamingAssets>" -sme8ReportRoot "<출력>"
+```
+
+#### 최초 구현 검증 이력
+
+Unity 6000.3.14f1, Windows x64 Mono, 비개발 빌드. 최초 Player의 실행 파일은 `C:/SME8/build/final/ResearchExperiment.exe`였으며 당시 격리 프로젝트 `p1proj`의 ProductName을 사용했다. 최초 증적은 `C:/SME8/final-smoke`, `final-quick`, `final-ui`, `report`(Editor), `final-logs`에 있다. 아래 기록은 후속 보완 이전의 실제 빌드·조건을 유지한다.
+
+| 검증 | 결과 | RunId·증적 |
+| - | - | - |
+| Player Smoke | 76/76 Pass, 유효 표본 1,425/1,542, 독립 검산 통과, 종료 0 | `20261222T133459Z-9981bb` (PlanHash `9b43cbe387de`) |
+| Player Quick(S100·S1K) | 293/293 Pass, 유효 표본 7,430/7,796, 예산 1,500s, 독립 검산 통과, 종료 0 | `20261222T133705Z-9ecff3` (PlanHash `81a113890f69`) |
+| Player UI | 43/43 버튼 이벤트 회귀 통과 | `final-ui/ui-smoke-20261222T133636Z` |
+| Editor C Smoke | 34/34 Pass, 유효 표본 292, 종료 0 | `20261222T135409Z-3266e9` |
+| Editor A·B | 대표 검증 전부 Pass | `20261222T132441Z-51f2f0` |
+
+최초 Quick의 C 부분은 약 644초였으며 이후 후속 검증의 지연 시간을 줄이기 위해 S100/S1K 변경 경로만 선택했다. 최초 Editor 통합 Smoke(300초 예산)는 LiteDB C-SaveLoad 1행이 미시작이었고 연구별 분리 배치에서 완료했다. 첫 Quick의 B C08 SQLiteNative 2행 실패(강제 실패 예외 전파)는 준비 단계에서 해당 예외를 처리하도록 수정했다. Phase 4~7 전체 배치 재실행은 하지 않았으며 Editor 컴파일을 확인했다.
+
+#### 후속 검수 및 최종 집중 검증
+
+증적 루트는 `Logs/Phase8CodexFollowup/`이다. 아래 경로는 이 루트에 대한 상대 경로다. 모든 완료 Run의 독립 검산은 통과했다.
+
+| 검증 | 결과 | 증적 |
+| - | - | - |
+| Editor 회귀 | 제어·관찰 14/14, S100·S1K H03 2/2 Pass, 종료 0. 재개 3/3, 표본 값 변조 시 2/3 재사용, DataRoot/EnvId 불일치 거부, 4개 런타임 비교군 실제 Entity 페이지의 미커밋 변경·롤백·해시 일치 | `editor-regression/20261222T144331Z-622dc9` |
+| S100 C 대표 측정 | Collection·SQLiteNative Relational, C-R07·C-History·C-SaveLoad 6/6 Pass, 유효 표본 68/68, 기대/최종 해시 6/6 일치, 종료 0 | `measured-c/20261222T144113Z-d36e9b` |
+| V2 A·B·C(S100·S1K) | 계획 40행 중 39 Pass( A-02 4행, H08/H10 12행, C 23행), Fail 0, NotStarted 1(100초 예산 조합 경계), 종료 3. C 기대/최종 해시 23/23 일치 | `v2-retry/20261222T144534Z-1343e3` |
+| V2 잔여 검증 | S1K LiteDB Document StateOnly C-SaveLoad 1/1 Pass, 저장·재개방 기대/최종 해시 일치, 종료 0 | `v2-remaining/20261222T145149Z-9cc7e8` |
+| V1 A(S100·S1K, Relational C1) | SQLite Native·ORM·LiteDB·RocksDB의 V1-A/V1-D/V1-Bulk 24/24 Pass, 유효 표본 24/24, 실제 벌크 결과 해시 8/8 일치, RocksDB 6/6 Pass, 종료 0 | `v1-final/20261222T145139Z-d8f4bc` |
+| Research 옵션 | S100 CSharpDeepCopy, warmup 0/measure 1, depth 1/turns 3/commands 4. 1/1 Pass, 유효 표본 8/8, 분기 해시 일치, 종료 0 | `research-custom/20261222T145204Z-279dab` |
+| 최종 UI 자동 회귀(S100, 1920×1080) | 58/58 Pass, 60초 예산 내 종료 0. 실제 명령 커밋·미커밋 복구·분기·새 저장 세션·재생·H08/H10·DB 관찰·Master 적재(19,800개)/A-02(1행)·호환되지 않는 전략·입력 없음 검증 | `ui-complete/ui-smoke-20261222T145639Z/ui-smoke.json` |
+| 최종 Standalone | Windows x64 Mono, 빌드 성공, 오류 0·경고 1, 118,170,359 B + RocksDB 호환 배치 6,531,584 B, BuildGuid `e1749b2e0319401383c80d8225b6b4a8` | `build-complete/build-report.json`, `build-complete/ResearchExperiment.exe` |
+| 기존 발행물 보존 | 전체 1,826개 파일 경로·크기·mtime 및 SHA-256 대상 1,020개, 차이 0개 | `preservation-after-ui.json` (최종 UI 실행 후 대조) |
+
+V2의 선택 40개 조합은 두 Run으로 모두 검증했다. 각 Run의 PlanHash·EnvId·원시 증적을 유지한다. C 이력과 저장/재개방 검증은 모든 대표 반복에서 상태 해시·분기 결과를 대조한다. 최종 UI 버튼 회귀는 Collection/CSharpDeepCopy, SQLiteNative/SQLiteSnapshot, LiteDB/LiteDbHistory, SQLiteNative/None 구성에서 수행했다.
+
+후속 수정 과정에서 Windows staging 디렉터리 게시 오류, RocksDB의 Standalone 네이티브 탐색 경로 실패(`v1-retry/20261222T144729Z-4fdb6d`: 12 Pass·6 Fail), 숨김 Player의 포커스 대기(`ui-release`)를 발견했다. 제한된 게시 재시도·seal 최종 게시, RocksDB NuGet 호환 DLL 배치, `Application.runInBackground` 및 OS 메모리 카운터 연결로 수정했다. 실패·중간 Run과 빌드의 원본 증적은 같은 로그 루트에 보존했다. Phase 8의 기존 A/B/C 엔진 소스·Data/Builder/Query 및 V1/V2 발행물은 유지했으며, 기존 벌크 등록부에는 결과 검증용 선택 API를 추가했다. 새로운 대량 데이터셋 생성, 커밋, 병합은 하지 않았다.
+
+#### 남은 연구 수행 범위
+
+Phase 8의 구현과 요청된 S100·S1K 대표 기능 검증을 종료했다. S10K·S100K 및 전체 Scale·Complexity·Distribution·엔진·전략 행렬, Phase 3.7의 미발행 11개와 S100K 메모리·전수 재개방, 사람의 직접 플레이 및 해상도별 시각적 확인, 전체 관찰 비용 실측과 논문용 장기 성능 측정은 별도의 연구 수행 항목이다. 숨김 실행의 UI PNG는 동일한 검은 화면이므로 화면 검수 증적으로 사용하지 않는다. 짧은 프로파일의 작은 표본·단일 환경에서 계산된 P95/P99는 논문용 안정 추정치로 해석하지 않고, Master가 동일한 S100/S1K의 결과는 Master Scale 증가 추세로 해석하지 않는다. Phase 8 완료는 연구 환경의 구현 및 대표 검증 범위를 뜻하며 전체 논문용 연구 수행은 위 항목을 포함한다.
 
 # 20. 구현 완료 조건
 
@@ -2007,14 +2078,21 @@ CSV는 일관된 열 이름, UTF-8 인코딩, 명시적 단위 및 소수점 표
 
 ## 20.6 최종 통합 실험 환경 및 연구 결과
 
-- [ ] A·B·C 공통 샌드박스에서 각 연구의 대표 게임 상황을 직접 플레이하고 자동 재생할 수 있다.
-- [ ] 실제 DB·컬렉션의 상태, 명령과 트랜잭션·복구 진행, 프레임 및 메모리를 실시간 확인할 수 있다.
-- [ ] 단일 연구 실행과 A+B+C 일괄 실행을 지원하고, 실험 계획·진행률·취소·재개 및 항목별 검증 상태를 기록한다.
-- [ ] Standalone 빌드에서 대표 게임 플레이, 세 연구의 정합성 검증, 통합 벤치마크 및 결과 내보내기가 정상 동작한다.
-- [ ] 계획한 실험 조합과 실제 실행·통과·실패·미실행 항목의 개수가 일치하고, Phase 3.7을 포함한 미완료 검증 범위와 사유를 확인할 수 있다.
-- [ ] A·B·C별 원본 표본, 검증·성능 결과, 전체 집계, 실행 환경 및 보고서·논문용 그래프를 파일로 추출할 수 있다.
-- [ ] 내보낸 원본 표본으로 집계 통계를 재계산하고, 보고서의 결론과 표·그래프를 실제 측정·검증 증적까지 추적할 수 있다.
-- [ ] 기존 V1·V2 발행물과 연구 소스의 보존 요구를 검증하고, 최종 연구 애플리케이션과 결과 파일의 재현 절차를 기록한다.
+Phase 8 구현 및 대표 자동 검증 기준(2026-12-22).
+
+- [x] A·B·C 공통 샌드박스에 대표 게임 상황의 조작 기능과 자동 재생을 연결하고 기능·해시 회귀를 확인했다.
+- [x] 실제 DB·컬렉션의 상태, 명령·트랜잭션·복구, 프레임 및 메모리 관찰 기능을 제공하고 대표 라이브 페이지의 정합성을 확인했다.
+- [x] 단일 연구와 A+B+C 일괄 실행을 지원하며 실험 계획·진행률·취소·재개 및 항목별 검증 상태를 기록한다.
+- [x] Windows Standalone에서 S100·S1K 대표 정합성·측정·결과 내보내기와 S100 UI 버튼 이벤트 회귀가 통과했다.
+- [x] 선택한 계획의 실행 및 미실행 집계가 일치하고 Phase 3.7을 포함한 미완료 검증 범위와 사유를 기록했다.
+- [x] A·B·C 원시 표본·검증·성능 결과, 전체 집계·실행 환경·보고서와 그래프의 파일 추출 및 독립 검산을 확인했다.
+- [x] 기존 발행물 보존을 대조하고 최종 연구 애플리케이션의 빌드·실행 및 결과 파일 재현 절차를 기록했다.
+
+후속 연구 수행 기준.
+
+- [ ] 사람의 직접 플레이·해상도별 시각 검수와 전체 관찰 비용 측정.
+- [ ] Phase 3.7 잔여 발행·재개방 및 S100K 메모리 증적 완성.
+- [ ] 논문용 전체 반복·대규모 측정과 확정된 연구 가설의 최종 결론 도출.
 
 # 21. AI 개발 에이전트 작업 지침
 
@@ -2138,4 +2216,4 @@ Phase 0~3.6에서 검증한 데이터 기반을 사용해 요청된 단계만 �
 
 # 설계 검증 상태
 
-이 문서는 Phase 0~3.6의 구현 계약, Phase 3.7의 진행 상황, Phase 4~7의 구현·집중 검증 결과 및 Phase 8 계획을 기록한다. Unity Editor의 데이터 배치 결과와 실행 범위는 §16.5 및 Phase 4~7 구현 기록에 있다. 워크로드 비율, 기본 측정 횟수, 프레임 예산은 후속 벤치마크의 설정과 목표다. Phase 8의 게임 플레이 샌드박스, 모니터링, 통합 벤치마크, Standalone 검증 및 최종 연구 결과 내보내기는 구현 예정이며 현재의 임시 샌드박스와 구분한다.
+이 문서는 Phase 0~3.6의 구현 계약, Phase 3.7의 진행 상황, Phase 4~7의 구현·집중 검증 결과 및 Phase 8의 확정 구현 계약과 검증 증적을 기록한다. Unity Editor의 데이터 배치 결과와 실행 범위는 §16.5 및 Phase 4~7 구현 기록에 있다. 워크로드 비율, 기본 측정 횟수, 프레임 예산은 후속 벤치마크의 설정과 목표다. Phase 8은 게임 플레이 씬, 모니터링, 통합 Runner, Standalone 빌드, 결과 내보내기의 구현을 마쳤으며 S100·S1K 집중 회귀까지 통과했다. 논문용 대규모 측정과 시각 검수·직접 플레이 검토는 남아 있다. 임시 샌드박스(`ResearchSandbox.unity`)와 구분한다.

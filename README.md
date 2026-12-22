@@ -202,3 +202,8 @@ RocksDB는 순수 Key-Value 저장소(`Get`, `Seek`)이므로 SQL 조건 검색�
 * **중첩 객체 그래프 1-shot 로드·동적 스키마 유연성 우선** → `LiteDB` (단, C# Managed BSON 파싱·할당 비용 감수)
 * **대규모(`S100K`+) 단건 KV 포인트 조회 및 대량 순차 쓰기 우선** → `RocksDB`
 * **복합 상태 수정의 원자성·롤백 안정성 + 조건 검색 동시 충족** → `SQLite :memory:` 단독 관리 (연구 B·C안으로 정량 검증)
+
+## 9. 통합 실험 환경 (Phase 8)
+
+- 씬 `Assets/00.Scenes/ResearchExperiment.unity`: 엔진·Shape·Scale·Complexity·전략을 고르고 직접 플레이·자동 재생·A/B/C 벤치마크를 실행한다. Windows x64 Standalone 빌드는 `ResearchPhase8Build.BuildWindows`, 자동 실행은 `-sme8Mode VerifyAndMeasure -sme8Profile Smoke|Quick|Coverage|Research -sme8DataVersion V1|V2|Both -sme8DataRoot <StreamingAssets 루트> -sme8ReportRoot <출력>`이다.
+- 현재 상태: Phase 8 구현과 S100·S1K 집중 회귀를 완료했다(V2 40개 조합, V1 24개 조합, Editor 제어·관찰 14건, 최종 Standalone UI 58건 통과). 대규모 논문용 측정 및 사람의 직접 플레이·시각 검토는 후속 연구 범위다. 확정 구현 계약, 실제 실행·검증 증적과 재현 절차는 [연구 데이터 설계 명세서](Docs/RESEARCH_DATA_DESIGN.md)의 Phase 8 기록을 따른다.
